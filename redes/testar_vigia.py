@@ -583,6 +583,27 @@ n, a = vigia.checar_estoque("ph", car7, [], AMANHA, True, 4, None, so_carrossel=
 checar("fantasma CONTROLE NEGATIVO: 7 carrosséis em marca só-carrossel contam", (n["aprovadas_a_publicar"], n["estoque_fantasma"]), (7, 0))
 
 
+
+# ---- Reposição retida (06/12/2026, COORD: InnConta só entra na fila do Conselho depois de um humano ver a arte)
+print("\n--- reposição retida")
+import gerador as _g  # noqa: E402
+_orig_regras = _g.carregar_regras
+try:
+    _g.carregar_regras = lambda m: {"marca": m, "reposicao_retida": True}
+    checar("retida: regras.reposicao_retida=true -> peça nova nasce 'rascunho' (Conselho não pega)", vigia.status_da_reposicao("mx"), "rascunho")
+    _g.carregar_regras = lambda m: {"marca": m}
+    checar("retida CONTROLE NEGATIVO: sem a chave -> 'aprovado' (fila do Conselho, como antes)", vigia.status_da_reposicao("mx"), "aprovado")
+    _g.carregar_regras = lambda m: {"marca": m, "reposicao_retida": False}
+    checar("retida CONTROLE NEGATIVO: false -> 'aprovado'", vigia.status_da_reposicao("mx"), "aprovado")
+
+    def _quebra(m):
+        raise OSError("sem regras")
+    _g.carregar_regras = _quebra
+    checar("retida: regras ilegíveis não retém (falha aberta, comportamento anterior)", vigia.status_da_reposicao("mx"), "aprovado")
+finally:
+    _g.carregar_regras = _orig_regras
+
+
 print("\n===")
 if FALHAS:
     print("FALHOU (%d):" % len(FALHAS))
