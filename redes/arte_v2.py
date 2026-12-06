@@ -104,6 +104,10 @@ def tema(marca):
     T["handle"] = a.get("handle") or ""
     T["mostrar_handle"] = bool(a.get("mostrar_handle"))
     T["categorias"] = a.get("categorias")
+    # 06/12/2026 (COORD, PEM-01h: "foto clara e nítida, película no máximo leve, título protagonista, sem lockup gigante"):
+    # `arte_v2.foto_clara: true` troca o fundo de cartão (foto desfocada sob véu de 70-93%) pela foto nítida com véu leve
+    # só onde há texto, sem ilustração/símbolo como herói. Padrão desligado: as demais marcas seguem byte a byte.
+    T["foto_clara"] = bool(a.get("foto_clara"))
     T["lockup"] = m.get("lockup") or {"partes": [{"texto": "Inn"}, {"texto": "Conta"}]}
     T["nome"] = m.get("nome", "InnConta")
     _CACHE_TEMA[marca] = T
@@ -239,11 +243,14 @@ def _fundo(marca, spec):
     if not spec.get("foto"):  # marca sem foto com crédito conferido: fundo sólido, sem véu de foto
         return '<div class="faixa" style="background:%s"></div>' % cor
     foto = os.path.join(RAIZ_REDES, "kit", marca, "fotos", spec["foto"] + ".jpg")
-    return ('<div class="foto" style="background-image:url(file:///%s)"></div><div class="veil"></div><div class="faixa" style="background:%s"></div>'
-            % (foto.replace("\\", "/"), cor))
+    fc = " fc" if _fc(marca) else ""
+    return ('<div class="foto%s" style="background-image:url(file:///%s)"></div><div class="veil%s"></div><div class="faixa" style="background:%s"></div>'
+            % (fc, foto.replace("\\", "/"), fc, cor))
 
 
 def _ilustracao(marca, nome):
+    if _fc(marca):  # foto clara: a fotografia é o herói; nada de ilustração/símbolo/lockup gigante (o espaço fica livre)
+        return ""
     p = _caminho_svg(marca, nome)
     with open(p, encoding="utf-8") as fh:
         svg = fh.read()
@@ -321,11 +328,23 @@ def _card(spec, fmt):
             % (c.get("rotulo", "O que observar"), tam, c.get("texto", ""), fonte))
 
 
+CSS_FOTO_CLARA = """
+.foto.fc{inset:0!important;filter:none}
+.veil.fc{background:linear-gradient(180deg,rgba(20,17,13,.50) 0%,rgba(20,17,13,.14) 15%,rgba(20,17,13,.18) 30%,rgba(20,17,13,.52) 48%,rgba(20,17,13,.66) 72%,rgba(20,17,13,.82) 100%)}
+.p.fc .k,.p.fc .k span,.p.fc .cl,.p.fc .dt,.p.fc .sel .k{color:#F0EBDD}
+.p.fc .t,.p.fc .tx,.p.fc .nt,.p.fc .big,.p.fc .cl,.p.fc .k,.p.fc .dt,.p.fc .foot,.p.fc .f{text-shadow:0 2px 16px rgba(0,0,0,.6),0 0 3px rgba(0,0,0,.45)}
+"""
+
+
+def _fc(marca):
+    return bool(tema(marca).get("foto_clara"))
+
+
 def _pagina(marca, F, corpo, spec=None):
-    css = CSS.replace("GRAO", GRAO)
+    css = CSS.replace("GRAO", GRAO) + (CSS_FOTO_CLARA if _fc(marca) else "")
     return _tematizar("<!doctype html><html><head><meta charset='utf-8'><style>%s%s</style></head><body>"
-            "<div class='p %s' style='width:%dpx;height:%dpx;padding:%dpx %dpx %dpx'>%s</div></body></html>"
-            % (_font_css(marca), css, ("s-st" if F["h"] > 1400 else ""), F["w"], F["h"], F["pt"], F["m"], F["pb"], (_fundo(marca, spec) if spec else "") + corpo), marca)
+            "<div class='p %s %s' style='width:%dpx;height:%dpx;padding:%dpx %dpx %dpx'>%s</div></body></html>"
+            % (_font_css(marca), css, ("s-st" if F["h"] > 1400 else ""), ("fc" if _fc(marca) else ""), F["w"], F["h"], F["pt"], F["m"], F["pb"], (_fundo(marca, spec) if spec else "") + corpo), marca)
 
 
 def html_peca(marca, spec, fmt):
@@ -344,7 +363,7 @@ def html_peca(marca, spec, fmt):
                                   % (320 if fmt == "feed" else 460, _ilustracao(marca, spec["ilustracao"])), 1)
     else:
         corpo = (top + '<div class="ilu">%s</div><div class="t" style="font-size:%dpx">%s</div>%s%s'
-                 % (_ilustracao(marca, _ilu_nome(spec)), F["titulo"] + (16 if not spec.get("card") else 0), spec["titulo"], _card(spec, fmt), _rodape(marca, spec)))
+                 % (_ilustracao(marca, _ilu_nome(spec)), F["titulo"] + (16 if not spec.get("card") else 0) + (10 if _fc(marca) else 0), spec["titulo"], _card(spec, fmt), _rodape(marca, spec)))
     return unicodedata.normalize("NFC", _pagina(marca, F, corpo, spec))
 
 
@@ -414,7 +433,7 @@ def html_lamina(marca, spec, i, fmt="feed"):
     if lam["tipo"] == "capa":
         corpo = (top + '<div class="ilu">%s</div><div class="t" style="font-size:%dpx;margin-bottom:8px">%s</div>'
                  '<div class="dt" style="text-align:left;margin:6px 0 0;color:#C29C57">%s &rarr;</div>%s'
-                 % (_ilustracao(marca, _ilu_nome(spec)), F["titulo"] + 6, spec["titulo"], lam.get("deslize", "Deslize para a regra"), _rodape(marca, spec)))
+                 % (_ilustracao(marca, _ilu_nome(spec)), F["titulo"] + 6 + (14 if _fc(marca) else 0), spec["titulo"], lam.get("deslize", "Deslize para a regra"), _rodape(marca, spec)))
     elif lam["tipo"] == "regra":
         un = ("<small>%s</small>" % lam["unidade"]) if lam.get("unidade") else ""
         corpo = (top + '<div class="mid"><div class="cl" style="margin:0">%s</div><div class="big" style="font-size:%dpx">%s%s</div>'
