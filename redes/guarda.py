@@ -307,6 +307,96 @@ def _spec_da_arte(peca, marca):
         return {}
 
 
+_LIGACOES = {"e", "de", "da", "do", "das", "dos", "em", "na", "no", "nas", "nos", "a", "o", "as", "os", "que", "com", "para", "por",
+            "ou", "um", "uma", "ao", "aos", "se", "como", "mas", "pelo", "pela", "sobre", "entre", "quando", "porque", "e/ou"}
+
+
+def texto_cortado(t, exige_ponto=False):
+    """06/12/2026 (COORD: cartão terminava em "...datas e"). Texto de arte cortado no meio da frase: termina em ligação/artigo
+    (e, de, que...) ou, com `exige_ponto` (cartão/lâmina), não fecha com pontuação final. Devolve o motivo ou ''."""
+    s = re.sub(r"<[^>]+>", "", str(t or "")).strip()
+    if not s:
+        return ""
+    if exige_ponto and s[-1] not in '.!?…)"”\'»:%':
+        return "termina sem pontuação final (cortado?): ...%s" % s[-30:]
+    if s[-1] in '.!?…)"”\'»:%':
+        return ""  # fecha a frase: terminar em "uma." é frase completa
+    ult = _normaliza(re.sub(r"[^\w/]+$", "", s).split()[-1]) if s.split() else ""
+    return ("termina em ligação '%s' (frase cortada): ...%s" % (ult, s[-30:])) if ult in _LIGACOES else ""
+
+
+def _checar_texto_cortado(spec):
+    achados = []
+    c = spec.get("card") or {}
+    if c.get("texto"):
+        m = texto_cortado(c["texto"], exige_ponto=True)
+        if m:
+            achados.append("cartão da arte com texto cortado: " + m)
+    for i, lam in enumerate(spec.get("laminas") or []):
+        m = texto_cortado(lam.get("texto"), exige_ponto=False)
+        if m:
+            achados.append("lâmina %d com texto cortado: %s" % (i + 1, m))
+    m = texto_cortado(spec.get("titulo"))
+    if m:
+        achados.append("título da arte cortado: " + m)
+    return achados
+
+
+def _checar_caixa_de_frase(spec):
+    """COORD 06/12/2026: título e rótulos em caixa de frase do português ("Crédito internacional: o que o fundo analisa"),
+    nunca em Title Case ("Crédito Internacional: O que o Fundo Analisa")."""
+    import caixa  # noqa: E402
+    achados = []
+    if caixa.title_case(re.sub(r"<[^>]+>", "", str(spec.get("titulo") or ""))):
+        achados.append("título em Title Case (use caixa de frase): %s" % re.sub(r"<[^>]+>", "", str(spec["titulo"]))[:60])
+    for i, lam in enumerate(spec.get("laminas") or []):
+        if caixa.title_case(str(lam.get("rotulo") or "")):
+            achados.append("rótulo da lâmina %d em Title Case: %s" % (i + 1, lam["rotulo"]))
+    return achados
+
+
+def _regras_da_marca(marca):
+    try:
+        import json
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "kit", marca, "regras.json"), encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
+
+
+def _checar_pasta(peca, spec, marca):
+    """`regras.exige_pasta` (agnóstico: qualquer marca liga): a peça declara a pasta (frente) da lista oficial `regras.pastas`,
+    a arte a mostra renderizada (`texto_arte` traz 'Marca · Pasta') e a foto é do tema da pasta. Falha FECHADA: regras
+    ilegíveis com a peça declarando pasta não passam; sem regras e sem pasta = marca que não exige."""
+    r = _regras_da_marca(marca)
+    if not r.get("exige_pasta"):
+        return []
+    if str(peca.get("categoria") or "").strip().lower() in set(r.get("pasta_isenta_categorias") or []):
+        return []  # categorias de data fixa (feriado, ofício) isentas por regra da marca, não por código
+    desde = str(r.get("exige_pasta_desde") or "")  # legado só encolhe: peça gerada antes da data fica isenta (não quebra a fila já aprovada)
+    m_id = re.match(r"(\d{4}-\d{2}-\d{2})", str(peca.get("_peca_id") or ""))
+    if desde and m_id and m_id.group(1) < desde:
+        return []
+    import pastas as _pastas  # noqa: E402 - leitura única: registro oficial (kit/<marca>/pastas-oficiais.json) + overlay
+    pastas = _pastas.carregar(r, marca)
+    chave = str(peca.get("pasta") or spec.get("pasta") or "").strip()
+    if chave not in pastas:
+        return ["sem pasta (frente) válida: `pasta:` ausente ou fora da lista oficial (%d pastas)" % len(pastas)]
+    esperado = "%s · %s" % (r.get("nome") or marca, pastas[chave]["nome"])
+    ta = _normaliza(str(peca.get("texto_arte") or ""))
+    # selo com nome fora da lista oficial (apelido interno, nome antigo): reprova
+    oficiais = {_normaliza(n) for n in _pastas.nomes_oficiais(r, marca)}
+    for m_selo in re.finditer(re.escape(_normaliza(r.get("nome") or marca)) + r" · ([^/]+?)(?: / |$)", ta):
+        if m_selo.group(1).strip() not in oficiais:
+            return ["selo da pasta com nome fora da lista oficial: '%s'" % m_selo.group(1).strip()]
+    if _normaliza(esperado) not in ta:
+        return ["a arte não mostra a pasta: `texto_arte` sem '%s'" % esperado]
+    foto = str(peca.get("foto") or spec.get("foto") or "").strip()
+    if foto and pastas[chave].get("fotos") and foto not in pastas[chave]["fotos"]:
+        return ["foto '%s' não é do tema da pasta '%s' (%s)" % (foto, chave, ", ".join(pastas[chave]["fotos"]))]
+    return []
+
+
 def checar_arte(peca, marca="innconta"):
     """Trava da arte v2 (ordem do CVO, 25/09/2026: "não podemos ter postagens só com textos"; rodada 2: foto de
     fundo + categorias). Devolve a lista de motivos (vazia = ok). Toda peça estática de Instagram (imagem_feed,
@@ -342,6 +432,9 @@ def checar_arte(peca, marca="innconta"):
             motivos.append("sem `foto:` (toda peça leva foto de fundo sob película)")
     elif not os.path.isfile(os.path.join(fotos_dir, foto + ".jpg")):
         motivos.append("`foto: %s` não existe em redes/kit/%s/fotos/" % (foto, marca))
+    motivos += _checar_pasta(peca, spec, marca)
+    motivos += _checar_caixa_de_frase(spec)
+    motivos += _checar_texto_cortado(spec)
     cat = str(peca.get("categoria") or "").strip().lower()
     if cat not in SELOS_CATEGORIA:
         motivos.append("`categoria:` ausente ou fora de pergunta|oficio|marco|metodo|feriado")

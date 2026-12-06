@@ -141,6 +141,8 @@ html,body{background:#14110D}
 .veil{inset:0;background:linear-gradient(180deg,rgba(20,17,13,.72) 0%,rgba(20,17,13,.80) 38%,rgba(20,17,13,.90) 62%,rgba(20,17,13,.93) 100%);z-index:1}
 .faixa{left:0;right:0;top:0;height:7px;z-index:3}
 .sel{display:flex;align-items:center;gap:14px;white-space:nowrap}
+.selw{display:flex;flex-direction:column;gap:10px}
+.pasta{font-weight:600;font-size:30px;letter-spacing:.14em;text-transform:uppercase;color:#F0EBDD;white-space:nowrap}
 .sel svg{width:36px;height:36px;flex:none}
 .sel .k{font-size:27px;letter-spacing:.15em}
 .p:after{content:'';position:absolute;inset:0;background:url("GRAO");opacity:0;mix-blend-mode:screen;z-index:9;pointer-events:none}
@@ -174,7 +176,7 @@ html,body{background:#14110D}
 .fio{height:1px;background:rgba(194,156,87,.55)}
 .mid{flex:1 1 0!important;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:34px}
 .big{font-feature-settings:'lnum' 1;font-variant-numeric:lining-nums;font-family:'Cormorant Garamond',serif;font-weight:500;color:#C29C57;line-height:.86;letter-spacing:-.03em}
-.big small{font-size:.32em;letter-spacing:0;margin-left:.12em}
+.big small{font-size:.32em;letter-spacing:0;margin-left:.45em}
 .s-st .nt{font-size:44px}.s-st .f{font-size:36px}.s-st .url{font-size:36px}.s-st .cl{font-size:28px}
 .dots{display:flex;gap:12px;justify-content:center;margin-top:6px}
 .dots i{width:12px;height:12px;border-radius:50%;border:1.5px solid #C29C57;display:block}
@@ -232,10 +234,17 @@ def _cat(marca, categoria):
 
 def _selo(marca, spec):
     nome, cor, icone = _cat(marca, spec["categoria"])
-    frente = spec.get("frente_rotulo")
+    pasta = spec.get("pasta_nome")
+    frente = None if pasta else spec.get("frente_rotulo")  # com pasta oficial, ela substitui o rótulo livre da frente
     rotulo = nome + (" <span>·</span> " + frente if frente else "")
-    return ('<div class="sel"><svg viewBox="0 0 36 36" fill="none" stroke="%s" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">%s</svg>'
-            '<div class="k" style="color:%s">%s</div></div>' % (cor, icone, cor, rotulo))
+    sel = ('<div class="sel"><svg viewBox="0 0 36 36" fill="none" stroke="%s" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">%s</svg>'
+           '<div class="k" style="color:%s">%s</div></div>' % (cor, icone, cor, rotulo))
+    if not pasta:
+        return sel
+    # 06/12/2026 (CVO: "tudo da InnConta precisa identificar a que pasta funciona"): marca · pasta, sempre visível, sob o selo da categoria
+    txt = "%s · %s" % (tema(marca)["nome"], pasta)
+    px = 30 if len(txt) <= 34 else max(19, int(30 * 34 / len(txt)))  # nome oficial longo: reduz para caber em 1 linha a 1080 px
+    return '<div class="selw">%s<div class="pasta" style="font-size:%dpx">%s</div></div>' % (sel, px, txt)
 
 
 def _fundo(marca, spec):
@@ -367,6 +376,21 @@ def html_peca(marca, spec, fmt):
     return unicodedata.normalize("NFC", _pagina(marca, F, corpo, spec))
 
 
+# 06/12/2026 (COORD: "1%alíquota" saiu colado): distância entre o número grande e a unidade, medida no navegador
+COLADO_JS = """() => [...document.querySelectorAll('.big')].map(big => {
+  const sm = big.querySelector('small'); const tn = [...big.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
+  if (!sm || !tn) return null;
+  const r = document.createRange(); r.selectNodeContents(tn);
+  return sm.getBoundingClientRect().left - r.getBoundingClientRect().right;
+}).filter(x => x !== null)"""
+GAP_MIN_PX = 10  # abaixo disso o número encosta no rótulo
+
+
+def numero_colado(page):
+    """Lista de folgas (px) entre número grande e unidade; qualquer uma < GAP_MIN_PX = colado."""
+    return [g for g in page.evaluate(COLADO_JS) if g < GAP_MIN_PX]
+
+
 MEDE = """() => {
  const p = document.querySelector('.p').getBoundingClientRect();
  const tudo = [...document.querySelectorAll('.p > *:not(.foto):not(.veil):not(.faixa)')].map(e => e.getBoundingClientRect());
@@ -377,15 +401,19 @@ MEDE = """() => {
    estoura_y: foot.bottom > p.bottom - parseFloat(getComputedStyle(cont).paddingBottom) + 1,
    estoura_x: tudo.some(b => b.right > p.right + .5 || b.left < p.left - .5),
    foot_bottom: foot.bottom, p_bottom: p.bottom,
+   colado: (""" + COLADO_JS + """)().some(g => g < 10),
    t_h: t ? t.getBoundingClientRect().height : null};
 }"""
 
 
-def _enxugar(caminho):
+def _enxugar(caminho, foto_clara=False):
     """Reduz o PNG (o degradê de fundo pesa ~2 MB): 256 cores com difusão, regravado em RGB (o Instagram
     não recebe PNG paletado). Não altera dimensões nem o texto; é só o peso do arquivo no repositório."""
     from PIL import Image
     im = Image.open(caminho).convert("RGB")
+    if foto_clara:  # v3: 256 cores posterizam o céu e a difusão pontilha a pele; foto nítida sai sem quantizar
+        im.save(caminho, "PNG", optimize=True)
+        return
     q = im.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
     q.convert("RGB").save(caminho, "PNG", optimize=True)
 
@@ -411,13 +439,13 @@ def _renderizar(browser, html, F, saida, fmt, ajustavel=True):
         if ok or tam <= 46:
             page.screenshot(path=saida, clip={"x": 0, "y": 0, "width": F["w"], "height": F["h"]})
             page.close()
-            _enxugar(saida)
+            _enxugar(saida, foto_clara='veil fc' in html)
             break
         page.close()
         tam -= 3
     os.remove(tmp)
     med["titulo_px"] = tam
-    med["ok"] = (not med["estoura_y"]) and (not med["estoura_x"]) and (med["ilu_h"] is None or med["ilu_h"] >= F["ilu_min"] * 0.9)
+    med["ok"] = (not med["estoura_y"]) and (not med["estoura_x"]) and (not med.get("colado")) and (med["ilu_h"] is None or med["ilu_h"] >= F["ilu_min"] * 0.9)
     return med
 
 
@@ -455,7 +483,8 @@ def texto_da_arte(spec, marca="innconta"):
     """Texto que aparece na arte, em ordem de leitura (vai ao frontmatter `texto_arte` e à guarda)."""
     c = spec.get("card") or {}
     nome = _cat(marca, spec["categoria"])[0]
-    partes = [nome + (" · " + spec["frente_rotulo"] if spec.get("frente_rotulo") else ""), spec.get("titulo", "")]
+    partes = [nome + (" · " + spec["frente_rotulo"] if spec.get("frente_rotulo") and not spec.get("pasta_nome") else ""),
+              ("%s · %s" % (tema(marca)["nome"], spec["pasta_nome"])) if spec.get("pasta_nome") else "", spec.get("titulo", "")]
     if c.get("tipo") == "numero":
         partes.append("%s: %s %s, %s" % (c.get("rotulo", ""), c.get("valor", ""), c.get("unidade", ""), c.get("texto", "")))
     elif c:

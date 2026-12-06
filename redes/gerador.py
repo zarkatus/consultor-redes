@@ -613,13 +613,63 @@ def _limpa_html(t):
     return _html.unescape(re.sub(r"\s+", " ", t or "")).strip()
 
 
-def _foto_da_marca(marca, chave, excluir=()):
+_LIGACOES_CORTE = {"e", "de", "da", "do", "das", "dos", "em", "na", "no", "nas", "nos", "a", "o", "as", "os", "que", "com", "para", "por", "ou", "um", "uma", "ao", "aos", "se", "como", "mas", "pelo", "pela", "sobre", "entre"}
+
+
+def corta_frase(texto, limite):
+    """06/12/2026 (COORD): cartão com texto cortado no meio da frase ("...datas e"). Devolve frases INTEIRAS até `limite`;
+    se a 1a frase já passa do limite, corta na última vírgula/ponto e vírgula e fecha com ponto final; nunca no meio de palavra/ligação."""
+    t = re.sub(r"\s+", " ", texto or "").strip()
+    if len(t) <= limite:
+        return t
+    frases = re.split(r"(?<=[.!?])\s+", t)
+    out = ""
+    for f in frases:
+        if len((out + " " + f).strip()) > limite:
+            break
+        out = (out + " " + f).strip()
+    if out:
+        return out
+    corte = t[:limite]
+    i = max(corte.rfind(","), corte.rfind(";"), corte.rfind(":"))
+    if i > limite // 3:
+        return corte[:i].rstrip(" ,;:") + "."
+    palavras = corte[:corte.rfind(" ")].split()
+    while palavras and _sem_acento(palavras[-1]).strip(",;:") in _LIGACOES_CORTE:  # nunca fecha em "...e", "...de", "...que"
+        palavras.pop()
+    return " ".join(palavras).rstrip(" ,;:") + "."
+
+
+def _sem_acento(t):
+    return "".join(c for c in unicodedata.normalize("NFKD", t or "") if not unicodedata.combining(c)).lower()
+
+
+def classificar_pasta(regras, pagina, secao):  # noqa: C901
+    """Pasta (frente) da peça: chave de `regras.pastas` por palavras na seção (peso 3), na página (2) e no texto (1);
+    `secao['pasta']` explícita vence. Sem acerto = None (com `exige_pasta`, a peça não nasce: a guarda reprova)."""
+    import pastas as _pastas  # noqa: E402 - leitura única (registro oficial + overlay de regras)
+    pastas = _pastas.carregar(regras)
+    if secao.get("pasta") in pastas:
+        return secao["pasta"]
+    campos = ((3, _sem_acento(secao.get("titulo"))), (2, _sem_acento(pagina.get("titulo")) + " " + _sem_acento(pagina.get("url"))),
+              (1, _sem_acento(secao.get("texto"))[:6000]))
+    melhor, pts = None, 0
+    for chave, cfg in pastas.items():
+        s = sum(peso * campo.count(_sem_acento(p)) for peso, campo in campos for p in (cfg.get("palavras") or []))
+        if s > pts:
+            melhor, pts = chave, s
+    return melhor
+
+
+def _foto_da_marca(marca, chave, excluir=(), candidatas=None):
     """Foto do kit (crédito conferido em fotos/FONTES.md) escolhida de forma determinística; marca sem foto = fundo sólido.
     `excluir`: fotos já usadas pela seção (reaproveitamento pede foto NOVA); se o kit só tiver essas, repete (último recurso)."""
     d = os.path.join(RAIZ, "kit", marca, "fotos")
     fotos = sorted(f[:-4] for f in os.listdir(d) if f.endswith(".jpg")) if os.path.isdir(d) else []
     if not fotos:
         return None
+    if candidatas:  # foto do TEMA da pasta (06/12/2026): só as da lista; se nenhuma existir no kit, cai no kit todo
+        fotos = [f for f in fotos if f in set(candidatas)] or fotos
     livres = [f for f in fotos if f not in set(excluir or ())] or fotos
     return livres[int(hashlib.sha1(chave.encode()).hexdigest(), 16) % len(livres)]
 
@@ -663,7 +713,7 @@ def montar_spec_arte(regras, dados, pagina, secao, formato, categoria, url_arte,
         spec["laminas"] = lam
     else:
         c = dados.get("card") or {}
-        spec["card"] = {"tipo": "texto", "rotulo": c.get("rotulo") or "O que a página diz", "texto": c.get("texto") or dados["legenda"][:160]}
+        spec["card"] = {"tipo": "texto", "rotulo": c.get("rotulo") or "O que a página diz", "texto": corta_frase(c.get("texto") or dados["legenda"], 160)}
         spec["fonte"] = url_arte
     return spec
 
@@ -692,14 +742,20 @@ def gerar_uma(regras, pagina, secao, formato, seq, motor, collab=None, categoria
             ultimo = ["resposta não era JSON"]
             continue
         dados = _limpa_texto(dados)
-        dados["titulo"] = _limpa_html(dados.get("titulo", ""))
+        import caixa  # noqa: E402 - COORD 06/12: título e rótulos em caixa de frase (português), nunca Title Case
+        dados["titulo"] = caixa.caixa_de_frase(_limpa_html(dados.get("titulo", "")))
         dados["laminas"] = [x for x in (dados.get("laminas") or []) if isinstance(x, dict)][:5]  # capa + 5 + fecho = 7 lâminas no máximo
+        for x in dados["laminas"]:
+            if x.get("rotulo"):
+                x["rotulo"] = caixa.caixa_de_frase(_limpa_html(x["rotulo"]))
+        if isinstance(dados.get("card"), dict) and dados["card"].get("rotulo"):
+            dados["card"]["rotulo"] = caixa.caixa_de_frase(_limpa_html(dados["card"]["rotulo"]))
         for x in dados["laminas"]:  # valor em destaque só se for quantidade curta (%, prazo, contagem); código de norma vira texto
             if str(x.get("valor") or "").strip() and not re.fullmatch(r"[\d][\d.,]{0,7}(\s?(%|mil|milh[õo]es?|bilh[õo]es?|anos?|meses|dias|horas|t|kg|MW|kW|MWh|GW|GWh|ha|km|m²))?", str(x["valor"]).strip()):
                 x.pop("valor", None)
         if formato == "feed" and not (dados.get("card") or {}).get("texto"):
             prim = re.split(r"(?<=[.!?])\s", (dados.get("legenda") or "").strip())[0]
-            dados["card"] = {"rotulo": "O que a página diz", "texto": prim[:170]}
+            dados["card"] = {"rotulo": "O que a página diz", "texto": corta_frase(prim, 170)}
         ultimo = validar(dados, pagina, secao, regras, formato)
         if not ultimo:
             break
@@ -712,7 +768,14 @@ def gerar_uma(regras, pagina, secao, formato, seq, motor, collab=None, categoria
     linha_collab = ""
     if collab:
         linha_collab = "Em colaboração com %s%s.\n\n" % (collab["nome"], " (%s)" % collab["handle"] if collab.get("handle") else "")
-    legenda = "%s\n\n%s\n\n%s%s\n\n%s\n%s" % (dados["gancho"].strip(), dados["legenda"].strip(), linha_collab, dados["cta"].strip(), url_curta, " ".join(tags))
+    pasta_chave = classificar_pasta(regras, pagina, secao)
+    import pastas as _pastas  # noqa: E402
+    cfg_pasta = (_pastas.carregar(regras).get(pasta_chave) or {}) if pasta_chave else {}
+    if regras.get("exige_pasta") and not cfg_pasta:
+        return None, ["sem pasta (frente) definida para a seção: `exige_pasta` ligado e nenhuma palavra de `pastas` casou"]
+    nome_marca = regras.get("nome") or regras["marca"]
+    linha_pasta = ("%s · %s\n" % (nome_marca, cfg_pasta["nome"])) if cfg_pasta else ""  # legenda também leva a pasta (CVO 06/12)
+    legenda = "%s\n\n%s\n\n%s%s\n\n%s%s\n%s" % (dados["gancho"].strip(), dados["legenda"].strip(), linha_collab, dados["cta"].strip(), linha_pasta, url_curta, " ".join(tags))
     # a marca entra no id: ic_redes_publicacao.peca_id e UNIQUE global e secoes como "Fontes"/"Como usar" se repetem
     # entre marcas no mesmo dia (sem a marca, a peca da 2a marca nao entraria no lote)
     slug = "%s-%s-%s-%02d" % (hoje.isoformat(), regras["marca"], secao["slug"][:40], seq)
@@ -721,7 +784,9 @@ def gerar_uma(regras, pagina, secao, formato, seq, motor, collab=None, categoria
     rot = _limpa_html(dados.get("rotulo") or "")
     if rot and rot.lower() == categoria.lower():
         dados["rotulo"] = ""  # o selo já diz a categoria; não repete
-    spec = montar_spec_arte(regras, dados, pagina, secao, formato, categoria, url_curta, _foto_da_marca(regras["marca"], peca_id, [f for _p, _g, f in (secao.get("_reuso") or []) if f]))
+    spec = montar_spec_arte(regras, dados, pagina, secao, formato, categoria, url_curta, _foto_da_marca(regras["marca"], peca_id, [f for _p, _g, f in (secao.get("_reuso") or []) if f], cfg_pasta.get("fotos")))
+    if cfg_pasta:
+        spec["pasta"], spec["pasta_nome"] = pasta_chave, cfg_pasta["nome"]
     import arte_v2  # noqa: E402 - só p/ montar texto_arte no formato que a arte consome (sem Playwright)
     texto_arte = arte_v2.texto_da_arte(spec, regras["marca"])
     fm = {
@@ -741,7 +806,7 @@ def gerar_uma(regras, pagina, secao, formato, seq, motor, collab=None, categoria
     fm.update({
         "fontes": [{"dado": _limpa_html(secao["titulo"]), "norma": pagina["titulo"], "url": url,
                     "verificado": "%s, texto lido na página publicada" % hoje.strftime("%d/%m/%Y")}],
-        "arte": "v2", "categoria": categoria, "texto_arte": texto_arte, "alt_text": _limpa_html(dados["alt_text"]),
+        "arte": "v2", "categoria": categoria, "pasta": pasta_chave if cfg_pasta else None, "texto_arte": texto_arte, "alt_text": _limpa_html(dados["alt_text"]),
         "hashtags": tags, "palavra_chave": dados.get("palavra_chave") or None,
         "gancho": dados["gancho"].strip(),
     })
