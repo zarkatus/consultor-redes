@@ -995,6 +995,16 @@ def _esc(t):
 
 
 # ---------------------------------------------------------------------------------------------- reposição de estoque
+def status_da_reposicao(marca):
+    """06/12/2026 (COORD, InnConta recém-ligada no arte_v2): `regras.json` `reposicao_retida: true` faz a reposição gravar a
+    peça como `rascunho` (o Conselho só pega `aprovado`), para um humano ver a arte antes de ela entrar na fila. Padrão: aprovado."""
+    try:
+        import gerador  # noqa: E402
+        return "rascunho" if gerador.carregar_regras(marca).get("reposicao_retida") else "aprovado"
+    except Exception:  # noqa: BLE001 - guarda de publicação FALHA FECHADA (PAR-01a): sem regras legíveis, retém
+        return "rascunho"
+
+
 def repor(plano, log=print):
     """Gera as peças do plano {marca: quantidade} pelo gerador (site vivo, IA gratuita do Conselho) e as põe na FILA do
     Conselho (frontmatter `status: aprovado` = pronta para revisão; quem aprova de verdade é o Conselho, por unanimidade).
@@ -1021,9 +1031,12 @@ def repor(plano, log=print):
             out[marca] = []
             continue
         ids = []
+        status_novo = status_da_reposicao(marca)
         for peca_id, _f, _c in feitas:
-            estoque.atualizar_status(marca, peca_id, status="aprovado")
+            estoque.atualizar_status(marca, peca_id, status=status_novo)
             ids.append(peca_id)
+        if status_novo != "aprovado":
+            log("repor[%s]: reposição RETIDA (regras.json reposicao_retida): %d peça(s) em '%s', fora da fila do Conselho até liberar" % (marca, len(ids), status_novo))
         log("repor[%s]: %d gerada(s) e na fila do Conselho, %d descartada(s) pelo gerador" % (marca, len(ids), len(recusadas)))
         out[marca] = ids
     return out
