@@ -40,6 +40,7 @@
 #   todo dia 21:20 BRT → conselho_diario: o mesmo conselho do lote, logo depois de a franquia
 #                        gratuita do Workers AI renovar (00:00 UTC) — peça nova ou ADIADA por falta
 #                        de cota não espera a segunda-feira; e-mail de escaladas só se escalou algo.
+#   [APOSENTADA 06/12/2026, fundida com a das 21:20: estourava os 40 min todo dia; o vigia re-dispara o diário que faltar]
 #   todo dia 06:00 BRT → conselho_diario, 2ª rodada (09:00 UTC, 3h antes do publicar das 09:00 BRT):
 #                        rede de segurança se a das 21:20 falhar por cota, erro de modelo ou timeout.
 #                        Idempotente (peça já decidida é pulada sem gastar modelo; 'adiado' e

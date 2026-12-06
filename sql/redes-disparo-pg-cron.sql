@@ -281,7 +281,6 @@ begin
   for j in select * from (values
     ('redes_publicar',          '10 11-20 * * *', $q$select public.redes_disparar('publicar')$q$),
     ('redes_conselho',          '20 0 * * *',     $q$select public.redes_disparar('conselho_diario')$q$),
-    ('redes_conselho_2',        '0 9 * * *',      $q$select public.redes_disparar('conselho_diario')$q$),
     ('redes_metricas',          '0 8 * * *',      $q$select public.redes_disparar('metricas')$q$),
     ('redes_vigia',             '40 20 * * *',    $q$select public.redes_disparar('vigia')$q$),
     ('redes_vigia_rapida_noite','45 0 * * *',     $q$select public.redes_disparar('vigia', '--rapida')$q$),
@@ -297,3 +296,8 @@ begin
     perform cron.schedule(j.nome, j.quando, j.cmd);
   end loop;
 end $$;
+
+-- 06/12/2026 (fio redes-status-portoes): a 2a rodada do conselho (09:00 UTC) foi FUNDIDA com a das 00:20. Ela estourava o
+-- timeout de 40 min todo dia (cancelled, sem aviso) e era so rede de seguranca; o vigia (15:40 e 20:40 UTC) ja re-dispara
+-- conselho_diario se faltar run com sucesso na janela (TAREFAS_DIARIAS). Idempotente: sem a linha acima o loop nao a recria.
+select cron.unschedule(jobid) from cron.job where jobname = 'redes_conselho_2';
