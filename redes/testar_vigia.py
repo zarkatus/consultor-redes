@@ -512,6 +512,58 @@ checar("QA -> e-mail só a central+qa-vigia@", [e[1] for e in f.emails], [vigia.
 checar("QA -> registro no canal redes_vigia_qa", [r[0] for r in f.registros], ["redes_vigia_qa"])
 checar("QA -> nada executado", (f.dispatches, f.recusadas, f.renovadas), ([], [], []))
 
+
+# ---- P1/P2/P8 (06/12/2026, fio redes-status-portoes): vitalidade do perfil real, token perto de vencer, run cancelado
+print("\n--- P1 vitalidade (perfil real)")
+
+
+def _post(dias):  # formato real da Graph API: +0000, sem dois-pontos
+    return {"timestamp": (AGORA - datetime.timedelta(days=dias)).astimezone(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S+0000")}
+
+
+n, a = vigia.checar_vitalidade("mx", {"status": 200, "posts": [_post(0.5), _post(3)]}, AGORA)
+checar("P1 CONTROLE NEGATIVO: marca sadia (post há 12h) -> silêncio", (a, n["vitalidade"]), ([], "ok"))
+n, a = vigia.checar_vitalidade("mx", {"status": 200, "posts": [_post(5), _post(9)]}, AGORA)
+checar("P1 parada há 5 dias -> sem_post com valor observado e ação",
+       ([x["chave"] for x in a], "5.0 dias" in a[0]["observado"], bool(a[0]["acao"])), (["sem_post:mx"], True, True))
+n, a = vigia.checar_vitalidade("mx", {"status": 200, "posts": []}, AGORA)
+checar("P1 perfil sem nenhum post -> alerta", [x["chave"] for x in a], ["sem_post:mx"])
+n, a = vigia.checar_vitalidade("mx", {"status": 400, "posts": []}, AGORA)
+checar("P1 API/credencial fora (HTTP 400) não vira 'sem post' (já é token_invalido)", (a, n["vitalidade"]), ([], "não verificada"))
+n, a = vigia.checar_vitalidade("mx", None, AGORA)
+checar("P1 sem token -> não julga", a, [])
+n, a = vigia.checar_vitalidade("mx", {"status": 200, "posts": [_post(3)]}, AGORA, limite_dias=5)
+checar("P1 limite por marca (regras.publicar.vitalidade_dias=5) respeitado", a, [])
+
+print("\n--- P2 token perto de vencer")
+ME_OK = (200, {"user_id": "1", "username": "x"})
+n, a = vigia.checar_token("mx", "tok", ME_OK, (HOJE + datetime.timedelta(days=40)).isoformat(), "1", HOJE)
+checar("P2 CONTROLE NEGATIVO: vence em 40 dias -> sem anomalia", [x["chave"] for x in a], [])
+n, a = vigia.checar_token("mx", "tok", ME_OK, (HOJE + datetime.timedelta(days=6)).isoformat(), "1", HOJE)
+checar("P2 vence em 6 dias -> token_vence", [x["chave"] for x in a], ["token_vence:mx"])
+n, a = vigia.checar_token("mx", "tok", (400, {"error": {"code": 190, "message": "x"}}), None, "1", HOJE)
+checar("P2 190 = CREDENCIAL (não 'serviço caiu')", ([x["chave"] for x in a], "CREDENCIAL" in a[0]["o_que"]), (["token_invalido:mx"], True))
+n, a = vigia.checar_token("mx", "tok", (503, {}), None, "1", HOJE)
+checar("P2 503 = serviço (não credencial)", [x["chave"] for x in a], ["ig_api_indisponivel:mx"])
+
+print("\n--- P8 run cancelado (timeout do job aparece como 'cancelled')")
+
+
+def _run(i, concl, titulo="Consultor de redes · conselho_diario [agendado]"):
+    return {"id": i, "status": "completed", "conclusion": concl, "display_title": titulo, "event": "workflow_dispatch",
+            "updated_at": AGORA.isoformat(), "html_url": "https://x/%s" % i}
+
+
+num, an, _ = vigia.checar_runs(200, [_run(1, "cancelled")], AGORA, set())
+checar("P8 run automático cancelado -> run_vermelho", [x["chave"] for x in an if x["chave"] == "run_vermelho"], ["run_vermelho"])
+num, an, _ = vigia.checar_runs(200, [_run(2, "success")], AGORA, set())
+checar("P8 CONTROLE NEGATIVO: run success -> sem run_vermelho", [x["chave"] for x in an if x["chave"] == "run_vermelho"], [])
+num, an, _ = vigia.checar_runs(200, [_run(3, "cancelled", "Consultor de redes · publicar (qa)")], AGORA, set())
+checar("P8 run QA cancelado não alerta", [x["chave"] for x in an if x["chave"] == "run_vermelho"], [])
+num, an, _ = vigia.checar_runs(200, [_run(1, "cancelled")], AGORA, {"1"})
+checar("P8 run já anunciado não repete", [x["chave"] for x in an if x["chave"] == "run_vermelho"], [])
+
+
 print("\n===")
 if FALHAS:
     print("FALHOU (%d):" % len(FALHAS))

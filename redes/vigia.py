@@ -72,6 +72,8 @@ LIMITES = {
     "repor_max": 7,            # teto de peças novas por marca por dia (gerador)
     "furo_dias": 7,            # olha a agenda dos próximos N dias
     "escalada_max_dias": 7,    # escalada parada além disso = BECO -> descarte com registro
+    "vitalidade_dias": 2,      # P1 (06/12/2026): marca ligada sem post no PERFIL REAL ha mais que isso = alerta
+    "token_alerta_dias": 10,   # P2: token que vence em <= isso (a renovacao nao resolveu) = alerta
     "token_min_dias": 21,      # token com menos dias que isso (ou sem data) -> renova
     "escalar_apos": 3,         # mesma anomalia em N rodadas seguidas -> [ESCALADA]
     "janela_h": 26,            # janela das checagens de "últimas 24 h" (folga para o atraso do agendador)
@@ -367,6 +369,31 @@ def checar_publicacao(marca, linhas, hoje, agora, horario_min, runs_publicar, pe
     return num, anoms, curas
 
 
+def checar_vitalidade(marca, perfil, agora, limite_dias=None):
+    """P1 (redes-status-portoes, 06/12/2026). Instagram parado por semanas passou em silencio porque as outras checagens
+    olham o BANCO (peca vencida, escalada) e nao o perfil. Aqui a prova e o perfil real: ultimo post (timestamp da
+    Graph API) mais velho que `vitalidade_dias` = alerta com o valor observado. `perfil` None (sem token) ou HTTP != 200
+    nao julga (credencial/serviço ja tem alerta proprio em checar_token)."""
+    lim = limite_dias if limite_dias is not None else LIMITES["vitalidade_dias"]
+    if not perfil or perfil.get("status") != 200:
+        return {"vitalidade": "não verificada"}, []
+    tss = [t for t in (_dt(p.get("timestamp")) for p in (perfil.get("posts") or [])) if t]
+    if not tss:
+        return {"vitalidade": "sem posts no perfil", "dias_sem_post": None}, [anomalia(
+            "sem_post:" + marca, marca, 3, "Marca com publicação ligada e NENHUM post no perfil real",
+            "GET /media devolveu 0 posts", "Conferir se a marca já devia estar no ar (publicar.instagram=true) e se há "
+            "peça aprovada com data; se a marca ainda não estreou, desligar publicar.instagram.")]
+    dias = (agora - max(tss)).total_seconds() / 86400.0
+    num = {"vitalidade": "ok" if dias <= lim else "parada", "dias_sem_post": round(dias, 1)}
+    if dias <= lim:
+        return num, []
+    return num, [anomalia(
+        "sem_post:" + marca, marca, 3, "Marca com publicação ligada sem post no perfil real há mais de %d dias" % lim,
+        "último post %s (%.1f dias atrás)" % (max(tss).astimezone(BRT).strftime("%d/%m %H:%M BRT"), dias),
+        "Ver as outras anomalias da marca (token, estoque, escaladas) e o log do publicar; run verde não prova "
+        "publicação (PLAYBOOK 03/10).")]
+
+
 def checar_estoque(marca, linhas, pendentes, amanha, regras_arte, secoes=None, artigos=None):
     """Estoque aprovado, furos na agenda e FONTE INÉDITA (artigos novos do site ainda não consumidos + seções antigas
     ainda não usadas). `artigos` = resumo de redes/artigos.py (None = não mediu)."""
@@ -506,6 +533,12 @@ def checar_token(marca, token, me, expira, uid_esperado, hoje, handle=""):
     num["dias_para_vencer"] = (d - hoje).days if d else None
     if d is None or (d - hoje).days < LIMITES["token_min_dias"]:
         num["renovar"] = True
+    if d is not None and (d - hoje).days <= LIMITES["token_alerta_dias"]:
+        anoms.append(anomalia(
+            "token_vence:" + marca, marca, 4, "Token do Instagram vence em %d dias ou menos e a renovação automática não o renovou" % LIMITES["token_alerta_dias"],
+            "vence em %s (%d dias)" % (d.isoformat(), (d - hoje).days),
+            "Ver o passo renovar_token do vigia e o workflow renovar_ig; se falhar, gerar token novo no painel Meta "
+            "(PLAYBOOK §7-V-5) antes de vencer: depois de vencido vira erro 190."))
     return num, anoms
 
 
@@ -534,7 +567,7 @@ def checar_runs(st, runs, agora, alertados):
         # Dispatch manual que falha é visto por quem disparou: fica só no registro (vermelhos_manuais).
         automatico = (r.get("event") == "schedule" or "[bot]" in str((r.get("triggering_actor") or {}).get("login") or "")
                       or SUFIXO_AGENDADO in str(r.get("display_title") or ""))
-        if r.get("status") == "completed" and r.get("conclusion") in ("failure", "timed_out", "startup_failure") and not qa:
+        if r.get("status") == "completed" and r.get("conclusion") in ("failure", "timed_out", "startup_failure", "cancelled") and not qa:
             falhas.append((t or "indeterminada", r, automatico))
     num["por_tarefa"] = {t: len(v) for t, v in sorted(por_tarefa.items())}
     # 'failure' de run automático JÁ foi à central pelo passo final `if: failure()` do job (PR #97): aqui só entra o
@@ -782,6 +815,9 @@ def rodar(fontes=None, qa=False, injetar=None, so_marcas=None, agora=None, regra
                                           perfil, primeira_vez=not publicadas_antes)
             num["publicacao"] = n2
             anomalias += a2
+            nv, av = checar_vitalidade(m, perfil, agora, (r.get("publicar") or {}).get("vitalidade_dias"))
+            num.update(nv)
+            anomalias += av
 
             try:
                 art = {} if rapida else fontes.artigos(m, r, gravar=not qa)
