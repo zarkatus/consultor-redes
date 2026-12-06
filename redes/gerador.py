@@ -644,10 +644,11 @@ def _sem_acento(t):
     return "".join(c for c in unicodedata.normalize("NFKD", t or "") if not unicodedata.combining(c)).lower()
 
 
-def classificar_pasta(regras, pagina, secao):
+def classificar_pasta(regras, pagina, secao):  # noqa: C901
     """Pasta (frente) da peça: chave de `regras.pastas` por palavras na seção (peso 3), na página (2) e no texto (1);
     `secao['pasta']` explícita vence. Sem acerto = None (com `exige_pasta`, a peça não nasce: a guarda reprova)."""
-    pastas = (regras or {}).get("pastas") or {}
+    import pastas as _pastas  # noqa: E402 - leitura única (registro oficial + overlay de regras)
+    pastas = _pastas.carregar(regras)
     if secao.get("pasta") in pastas:
         return secao["pasta"]
     campos = ((3, _sem_acento(secao.get("titulo"))), (2, _sem_acento(pagina.get("titulo")) + " " + _sem_acento(pagina.get("url"))),
@@ -741,8 +742,14 @@ def gerar_uma(regras, pagina, secao, formato, seq, motor, collab=None, categoria
             ultimo = ["resposta não era JSON"]
             continue
         dados = _limpa_texto(dados)
-        dados["titulo"] = _limpa_html(dados.get("titulo", ""))
+        import caixa  # noqa: E402 - COORD 06/12: título e rótulos em caixa de frase (português), nunca Title Case
+        dados["titulo"] = caixa.caixa_de_frase(_limpa_html(dados.get("titulo", "")))
         dados["laminas"] = [x for x in (dados.get("laminas") or []) if isinstance(x, dict)][:5]  # capa + 5 + fecho = 7 lâminas no máximo
+        for x in dados["laminas"]:
+            if x.get("rotulo"):
+                x["rotulo"] = caixa.caixa_de_frase(_limpa_html(x["rotulo"]))
+        if isinstance(dados.get("card"), dict) and dados["card"].get("rotulo"):
+            dados["card"]["rotulo"] = caixa.caixa_de_frase(_limpa_html(dados["card"]["rotulo"]))
         for x in dados["laminas"]:  # valor em destaque só se for quantidade curta (%, prazo, contagem); código de norma vira texto
             if str(x.get("valor") or "").strip() and not re.fullmatch(r"[\d][\d.,]{0,7}(\s?(%|mil|milh[õo]es?|bilh[õo]es?|anos?|meses|dias|horas|t|kg|MW|kW|MWh|GW|GWh|ha|km|m²))?", str(x["valor"]).strip()):
                 x.pop("valor", None)
@@ -762,7 +769,8 @@ def gerar_uma(regras, pagina, secao, formato, seq, motor, collab=None, categoria
     if collab:
         linha_collab = "Em colaboração com %s%s.\n\n" % (collab["nome"], " (%s)" % collab["handle"] if collab.get("handle") else "")
     pasta_chave = classificar_pasta(regras, pagina, secao)
-    cfg_pasta = ((regras.get("pastas") or {}).get(pasta_chave) or {}) if pasta_chave else {}
+    import pastas as _pastas  # noqa: E402
+    cfg_pasta = (_pastas.carregar(regras).get(pasta_chave) or {}) if pasta_chave else {}
     if regras.get("exige_pasta") and not cfg_pasta:
         return None, ["sem pasta (frente) definida para a seção: `exige_pasta` ligado e nenhuma palavra de `pastas` casou"]
     nome_marca = regras.get("nome") or regras["marca"]

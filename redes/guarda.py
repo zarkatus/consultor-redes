@@ -342,6 +342,19 @@ def _checar_texto_cortado(spec):
     return achados
 
 
+def _checar_caixa_de_frase(spec):
+    """COORD 06/12/2026: título e rótulos em caixa de frase do português ("Crédito internacional: o que o fundo analisa"),
+    nunca em Title Case ("Crédito Internacional: O que o Fundo Analisa")."""
+    import caixa  # noqa: E402
+    achados = []
+    if caixa.title_case(re.sub(r"<[^>]+>", "", str(spec.get("titulo") or ""))):
+        achados.append("título em Title Case (use caixa de frase): %s" % re.sub(r"<[^>]+>", "", str(spec["titulo"]))[:60])
+    for i, lam in enumerate(spec.get("laminas") or []):
+        if caixa.title_case(str(lam.get("rotulo") or "")):
+            achados.append("rótulo da lâmina %d em Title Case: %s" % (i + 1, lam["rotulo"]))
+    return achados
+
+
 def _regras_da_marca(marca):
     try:
         import json
@@ -364,12 +377,19 @@ def _checar_pasta(peca, spec, marca):
     m_id = re.match(r"(\d{4}-\d{2}-\d{2})", str(peca.get("_peca_id") or ""))
     if desde and m_id and m_id.group(1) < desde:
         return []
-    pastas = r.get("pastas") or {}
+    import pastas as _pastas  # noqa: E402 - leitura única: registro oficial (kit/<marca>/pastas-oficiais.json) + overlay
+    pastas = _pastas.carregar(r, marca)
     chave = str(peca.get("pasta") or spec.get("pasta") or "").strip()
     if chave not in pastas:
-        return ["sem pasta (frente) válida: `pasta:` ausente ou fora de regras.pastas (%s)" % ", ".join(sorted(pastas))]
+        return ["sem pasta (frente) válida: `pasta:` ausente ou fora da lista oficial (%d pastas)" % len(pastas)]
     esperado = "%s · %s" % (r.get("nome") or marca, pastas[chave]["nome"])
-    if _normaliza(esperado) not in _normaliza(str(peca.get("texto_arte") or "")):
+    ta = _normaliza(str(peca.get("texto_arte") or ""))
+    # selo com nome fora da lista oficial (apelido interno, nome antigo): reprova
+    oficiais = {_normaliza(n) for n in _pastas.nomes_oficiais(r, marca)}
+    for m_selo in re.finditer(re.escape(_normaliza(r.get("nome") or marca)) + r" · ([^/]+?)(?: / |$)", ta):
+        if m_selo.group(1).strip() not in oficiais:
+            return ["selo da pasta com nome fora da lista oficial: '%s'" % m_selo.group(1).strip()]
+    if _normaliza(esperado) not in ta:
         return ["a arte não mostra a pasta: `texto_arte` sem '%s'" % esperado]
     foto = str(peca.get("foto") or spec.get("foto") or "").strip()
     if foto and pastas[chave].get("fotos") and foto not in pastas[chave]["fotos"]:
@@ -413,6 +433,7 @@ def checar_arte(peca, marca="innconta"):
     elif not os.path.isfile(os.path.join(fotos_dir, foto + ".jpg")):
         motivos.append("`foto: %s` não existe em redes/kit/%s/fotos/" % (foto, marca))
     motivos += _checar_pasta(peca, spec, marca)
+    motivos += _checar_caixa_de_frase(spec)
     motivos += _checar_texto_cortado(spec)
     cat = str(peca.get("categoria") or "").strip().lower()
     if cat not in SELOS_CATEGORIA:

@@ -176,7 +176,7 @@ html,body{background:#14110D}
 .fio{height:1px;background:rgba(194,156,87,.55)}
 .mid{flex:1 1 0!important;min-height:0;display:flex;flex-direction:column;justify-content:center;gap:34px}
 .big{font-feature-settings:'lnum' 1;font-variant-numeric:lining-nums;font-family:'Cormorant Garamond',serif;font-weight:500;color:#C29C57;line-height:.86;letter-spacing:-.03em}
-.big small{font-size:.32em;letter-spacing:0;margin-left:.12em}
+.big small{font-size:.32em;letter-spacing:0;margin-left:.45em}
 .s-st .nt{font-size:44px}.s-st .f{font-size:36px}.s-st .url{font-size:36px}.s-st .cl{font-size:28px}
 .dots{display:flex;gap:12px;justify-content:center;margin-top:6px}
 .dots i{width:12px;height:12px;border-radius:50%;border:1.5px solid #C29C57;display:block}
@@ -242,7 +242,9 @@ def _selo(marca, spec):
     if not pasta:
         return sel
     # 06/12/2026 (CVO: "tudo da InnConta precisa identificar a que pasta funciona"): marca · pasta, sempre visível, sob o selo da categoria
-    return '<div class="selw">%s<div class="pasta">%s · %s</div></div>' % (sel, tema(marca)["nome"], pasta)
+    txt = "%s · %s" % (tema(marca)["nome"], pasta)
+    px = 30 if len(txt) <= 34 else max(19, int(30 * 34 / len(txt)))  # nome oficial longo: reduz para caber em 1 linha a 1080 px
+    return '<div class="selw">%s<div class="pasta" style="font-size:%dpx">%s</div></div>' % (sel, px, txt)
 
 
 def _fundo(marca, spec):
@@ -374,6 +376,21 @@ def html_peca(marca, spec, fmt):
     return unicodedata.normalize("NFC", _pagina(marca, F, corpo, spec))
 
 
+# 06/12/2026 (COORD: "1%alíquota" saiu colado): distância entre o número grande e a unidade, medida no navegador
+COLADO_JS = """() => [...document.querySelectorAll('.big')].map(big => {
+  const sm = big.querySelector('small'); const tn = [...big.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
+  if (!sm || !tn) return null;
+  const r = document.createRange(); r.selectNodeContents(tn);
+  return sm.getBoundingClientRect().left - r.getBoundingClientRect().right;
+}).filter(x => x !== null)"""
+GAP_MIN_PX = 10  # abaixo disso o número encosta no rótulo
+
+
+def numero_colado(page):
+    """Lista de folgas (px) entre número grande e unidade; qualquer uma < GAP_MIN_PX = colado."""
+    return [g for g in page.evaluate(COLADO_JS) if g < GAP_MIN_PX]
+
+
 MEDE = """() => {
  const p = document.querySelector('.p').getBoundingClientRect();
  const tudo = [...document.querySelectorAll('.p > *:not(.foto):not(.veil):not(.faixa)')].map(e => e.getBoundingClientRect());
@@ -384,6 +401,7 @@ MEDE = """() => {
    estoura_y: foot.bottom > p.bottom - parseFloat(getComputedStyle(cont).paddingBottom) + 1,
    estoura_x: tudo.some(b => b.right > p.right + .5 || b.left < p.left - .5),
    foot_bottom: foot.bottom, p_bottom: p.bottom,
+   colado: (""" + COLADO_JS + """)().some(g => g < 10),
    t_h: t ? t.getBoundingClientRect().height : null};
 }"""
 
@@ -393,8 +411,10 @@ def _enxugar(caminho, foto_clara=False):
     não recebe PNG paletado). Não altera dimensões nem o texto; é só o peso do arquivo no repositório."""
     from PIL import Image
     im = Image.open(caminho).convert("RGB")
-    # foto nítida: sem difusão o céu/pele posterizam (visto na prévia v3); com Floyd-Steinberg fica fotográfico e ainda leve
-    q = im.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG if foto_clara else Image.Dither.NONE)
+    if foto_clara:  # v3: 256 cores posterizam o céu e a difusão pontilha a pele; foto nítida sai sem quantizar
+        im.save(caminho, "PNG", optimize=True)
+        return
+    q = im.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
     q.convert("RGB").save(caminho, "PNG", optimize=True)
 
 
@@ -425,7 +445,7 @@ def _renderizar(browser, html, F, saida, fmt, ajustavel=True):
         tam -= 3
     os.remove(tmp)
     med["titulo_px"] = tam
-    med["ok"] = (not med["estoura_y"]) and (not med["estoura_x"]) and (med["ilu_h"] is None or med["ilu_h"] >= F["ilu_min"] * 0.9)
+    med["ok"] = (not med["estoura_y"]) and (not med["estoura_x"]) and (not med.get("colado")) and (med["ilu_h"] is None or med["ilu_h"] >= F["ilu_min"] * 0.9)
     return med
 
 

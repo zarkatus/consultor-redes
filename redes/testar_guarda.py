@@ -206,7 +206,7 @@ if not certo:
 _R = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "kit", "innconta", "regras.json"), encoding="utf-8"))
 for nome, pg, sc, esperado in [
     ("pasta: tarifa de ponta da ANEEL -> energia", {"titulo": "Armazenamento", "url": "x"}, {"titulo": "As três horas", "texto": "A REN ANEEL define a tarifa do posto tarifário de ponta para a distribuidora."}, "energia"),
-    ("pasta: ressarcimento de crédito fiscal -> tributario", {"titulo": "Ressarcimento", "url": "x"}, {"titulo": "Crédito de imposto", "texto": "O ressarcimento de imposto na Receita Federal."}, "tributario"),
+    ("pasta: ressarcimento de crédito fiscal -> fiscal", {"titulo": "Ressarcimento", "url": "x"}, {"titulo": "Crédito de imposto", "texto": "O ressarcimento de imposto na Receita Federal."}, "fiscal"),
     ("pasta: MDR do cartão -> recebiveis", {"titulo": "Cartão", "url": "x"}, {"titulo": "A conta do cartão", "texto": "O MDR e a antecipação de recebíveis."}, "recebiveis"),
     ("pasta CONTROLE NEGATIVO: texto sem nenhuma palavra das pastas -> None (a guarda reprova a peça)", {"titulo": "Quem somos", "url": "x"}, {"titulo": "Missão", "texto": "Trabalhamos com seriedade."}, None),
 ]:
@@ -215,6 +215,69 @@ for nome, pg, sc, esperado in [
     print(("OK   " if certo else "FALHA") + " - " + nome + " -> " + repr(got))
     if not certo:
         FALHAS.append(nome)
+print("=" * 3 + " pasta oficial, caixa de frase e número colado (COORD 06/12/2026) ==")
+import pastas as _pst  # noqa: E402
+import caixa as _cx  # noqa: E402
+_OF = _pst.oficiais("innconta")
+for nome, cond in [
+    ("registro oficial da InnConta tem as 39 pastas", len(_OF) == 39),
+    ("'Crédito e Funding' NÃO é pasta oficial (apelido interno morto)", "Crédito e Funding" not in set(_OF.values())),
+    ("'Crédito estruturado' e 'Funding de obra e do agro' são oficiais", {"Crédito estruturado", "Funding de obra e do agro"} <= set(_OF.values())),
+    ("slug fora do registro não vira pasta (overlay inventado é ignorado)", "inventada" not in _pst.carregar({"marca": "innconta", "pastas": {"inventada": {"nome": "Inventada", "fotos": []}}}, "innconta")),
+]:
+    print(("OK   " if cond else "FALHA") + " - " + nome)
+    if not cond:
+        FALHAS.append("pastas: " + nome)
+_PECA_OK = dict(OK_, categoria="marco", pasta="credito", foto="recovery",
+                texto_arte="Marco / InnConta · Crédito estruturado / Título / O que a página diz: Texto completo.")
+for nome, peca, deve in [
+    ("pasta oficial 'Crédito estruturado' passa (controle positivo)", _PECA_OK, True),
+    ("selo com nome fora da lista oficial ('Crédito e Funding') BARRA", dict(_PECA_OK, texto_arte="Marco / InnConta · Crédito e Funding / Título / O que a página diz: Texto completo."), False),
+    ("selo com nome oficial de OUTRA pasta BARRA", dict(_PECA_OK, texto_arte="Marco / InnConta · Energia / Título / O que a página diz: Texto completo."), False),
+]:
+    motivos = guarda.checar_arte(peca)
+    certo = ((not motivos) == deve)
+    print(("OK   " if certo else "FALHA") + " - " + nome, motivos)
+    if not certo:
+        FALHAS.append("pasta oficial: " + nome)
+for nome, spec, deve_barrar in [
+    ("Title Case no título BARRA", {"titulo": "Crédito Internacional: O que o Fundo Analisa"}, True),
+    ("caixa de frase no título PASSA (controle positivo)", {"titulo": "Crédito <em>internacional</em>: o que o fundo analisa"}, False),
+    ("rótulo de lâmina em Title Case BARRA", {"laminas": [{"rotulo": "Fase de Teste", "texto": "x."}]}, True),
+    ("rótulo de lâmina em caixa de frase PASSA", {"laminas": [{"rotulo": "Fase de teste", "texto": "x."}]}, False),
+    ("sigla e nome próprio no meio não contam como Title Case (IBS e CBS: o imposto...)", {"titulo": "IBS e CBS: o imposto sai de dentro do preço"}, False),
+]:
+    motivos = guarda._checar_caixa_de_frase(spec)
+    certo = (bool(motivos) == deve_barrar)
+    print(("OK   " if certo else "FALHA") + " - " + nome, motivos)
+    if not certo:
+        FALHAS.append("caixa de frase: " + nome)
+_c = _cx.caixa_de_frase("Crédito Internacional: O que o Fundo Analisa")
+certo = (_c == "Crédito internacional: o que o fundo analisa")
+print(("OK   " if certo else "FALHA") + " - caixa_de_frase corrige o exemplo da COORD: " + repr(_c))
+if not certo:
+    FALHAS.append("caixa_de_frase exemplo")
+try:
+    import arte_v2 as _av
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as _pw:
+        _b = _pw.chromium.launch()
+        for nome, extra, deve_colar in [
+            ("número grande + unidade com o CSS do gerador: folga suficiente (controle positivo)", "", False),
+            ("número grande encostado na unidade (margin 0) é DETECTADO como colado (controle negativo)", ".big small{margin-left:0!important}", True),
+        ]:
+            pg = _b.new_page(viewport={"width": 1080, "height": 1350})
+            pg.set_content("<style>%s%s</style><div class='p'><div class='big' style='font-size:300px'>1%%<small>alíquota</small></div></div>" % (_av.CSS.replace("GRAO", ""), extra))
+            colou = bool(_av.numero_colado(pg))
+            pg.close()
+            certo = (colou == deve_colar)
+            print(("OK   " if certo else "FALHA") + " - " + nome + " (colado=%s)" % colou)
+            if not certo:
+                FALHAS.append("colado: " + nome)
+        _b.close()
+except ImportError:
+    print("(aviso) playwright indisponível aqui: prova do número colado ficou para o ambiente com navegador")
+
 print("\n===")
 if FALHAS:
     print("FALHOU (%d):" % len(FALHAS))
