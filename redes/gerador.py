@@ -305,12 +305,55 @@ def unidade_do_artigo(site, url, ler_pagina=extrair_pagina):
     return pg, {"titulo": titulo, "slug": slug, "texto": texto, "artigo": True}
 
 
-def usadas_da_marca(marca):
-    usadas = set()
+def apos_dias_da(regras):
+    """06/12/2026 (CVO: "reaproveitar seções antigas com variação", só as não usadas há 60 dias ou mais): `regras.json`
+    `reaproveitar_secao: {"apos_dias": 60}` liga o reaproveitamento por marca. Sem a chave, seção usada nunca volta."""
+    try:
+        d = int(((regras or {}).get("reaproveitar_secao") or {}).get("apos_dias") or 0)
+    except (TypeError, ValueError):
+        return None
+    return d if d > 0 else None
+
+
+def _data_da_peca(p):
+    """Data de geração pelo prefixo AAAA-MM-DD do id da peça (o gerador sempre o grava); sem prefixo = desconhecida."""
+    m = re.match(r"([0-9]{4}-[0-9]{2}-[0-9]{2})", str(p.get("_peca_id") or ""))
+    try:
+        return datetime.date.fromisoformat(m.group(1)) if m else None
+    except ValueError:
+        return None
+
+
+def usadas_da_marca(marca, hoje=None, apos_dias=None):
+    """{(url, secao)} que NÃO podem ser usadas. Com `apos_dias`, a seção cuja ÚLTIMA peça tem mais que esse tempo volta à
+    fila (reaproveitamento com variação); peça de data desconhecida conta como usada agora (conservador)."""
+    hoje = hoje or datetime.date.today()
+    ultima = {}
     for p in estoque.listar(marca):
-        u = str(p.get("nota_origem") or "")
-        usadas.add((u, str(p.get("secao") or "")))
-    return usadas
+        k = (str(p.get("nota_origem") or ""), str(p.get("secao") or ""))
+        d = _data_da_peca(p) or hoje
+        if k not in ultima or d > ultima[k]:
+            ultima[k] = d
+    if not apos_dias:
+        return set(ultima)
+    return {k for k, d in ultima.items() if (hoje - d).days < apos_dias}
+
+
+def anteriores_da_secao(marca, url, slug):
+    """Registro do reaproveitamento (06/12/2026): peças já geradas desta seção -> [(peca_id, gancho, foto)]. A foto vem do
+    spec da arte (`_arte/pecas-v2.json`); serve para a nova peça NUNCA repetir ângulo nem foto."""
+    out = []
+    try:
+        with open(os.path.join(RAIZ, "estoque", marca, "_arte", "pecas-v2.json"), encoding="utf-8") as fh:
+            specs = json.load(fh)
+    except (OSError, ValueError):
+        specs = {}
+    for p in estoque.listar(marca):
+        if str(p.get("nota_origem") or "") == url and str(p.get("secao") or "") == slug:
+            pid = str(p.get("_peca_id") or "")
+            sp = specs.get(pid[:-len("-instagram")]) if pid.endswith("-instagram") else None
+            out.append((pid, str(p.get("gancho") or ""), (sp or {}).get("foto") if isinstance(sp, dict) else None))
+    return out
 
 
 # ---------------------------------------------------------------------------------------------- redação
@@ -351,7 +394,18 @@ def _prompt(regras, pagina, secao, formato, collab):
                       "reels": "roteiro: 5 frases (a última é a chamada); laminas: [].",
                       "feed": "laminas: [] ; o título é a pergunta ou a tese; inclua 'card': {\"rotulo\": \"...\", \"texto\": \"1 a 2 frases do texto-fonte\"}."}[formato],
         "pt": pagina["titulo"], "st": secao["titulo"], "tx": secao["texto"][:LIMITE_ARTIGO if artigo else 5500],
-    }
+    } + _aviso_reuso(secao)
+
+
+def _aviso_reuso(secao):
+    """Seção que já virou peça (reaproveitamento aprovado pelo CVO em 06/12/2026): ângulo e texto NOVOS."""
+    ant = secao.get("_reuso") or []
+    if not ant:
+        return ""
+    ganchos = "; ".join('"%s"' % g[:90] for _p, g, _f in ant if g)
+    return ("\nREAPROVEITAMENTO: esta seção JÁ virou %d peça(s) antes (ganchos: %s). Escreva de um ÂNGULO "
+            "DIFERENTE (outra pergunta, outro ponto de entrada, outra ordem), com gancho, legenda e lâminas NOVOS; nunca "
+            "repita frase nem estrutura. Continua valendo: só o que está no TEXTO-FONTE.\n" % (len(ant), ganchos or "sem registro"))
 
 
 def _json_da_resposta(bruto):
@@ -559,13 +613,15 @@ def _limpa_html(t):
     return _html.unescape(re.sub(r"\s+", " ", t or "")).strip()
 
 
-def _foto_da_marca(marca, chave):
-    """Foto do kit (crédito conferido em fotos/FONTES.md) escolhida de forma determinística; marca sem foto = fundo sólido."""
+def _foto_da_marca(marca, chave, excluir=()):
+    """Foto do kit (crédito conferido em fotos/FONTES.md) escolhida de forma determinística; marca sem foto = fundo sólido.
+    `excluir`: fotos já usadas pela seção (reaproveitamento pede foto NOVA); se o kit só tiver essas, repete (último recurso)."""
     d = os.path.join(RAIZ, "kit", marca, "fotos")
     fotos = sorted(f[:-4] for f in os.listdir(d) if f.endswith(".jpg")) if os.path.isdir(d) else []
     if not fotos:
         return None
-    return fotos[int(hashlib.sha1(chave.encode()).hexdigest(), 16) % len(fotos)]
+    livres = [f for f in fotos if f not in set(excluir or ())] or fotos
+    return livres[int(hashlib.sha1(chave.encode()).hexdigest(), 16) % len(livres)]
 
 
 def ajustar_rotulo(rot, limite=26):
@@ -665,7 +721,7 @@ def gerar_uma(regras, pagina, secao, formato, seq, motor, collab=None, categoria
     rot = _limpa_html(dados.get("rotulo") or "")
     if rot and rot.lower() == categoria.lower():
         dados["rotulo"] = ""  # o selo já diz a categoria; não repete
-    spec = montar_spec_arte(regras, dados, pagina, secao, formato, categoria, url_curta, _foto_da_marca(regras["marca"], peca_id))
+    spec = montar_spec_arte(regras, dados, pagina, secao, formato, categoria, url_curta, _foto_da_marca(regras["marca"], peca_id, [f for _p, _g, f in (secao.get("_reuso") or []) if f]))
     import arte_v2  # noqa: E402 - só p/ montar texto_arte no formato que a arte consome (sem Playwright)
     texto_arte = arte_v2.texto_da_arte(spec, regras["marca"])
     fm = {
@@ -689,6 +745,8 @@ def gerar_uma(regras, pagina, secao, formato, seq, motor, collab=None, categoria
         "hashtags": tags, "palavra_chave": dados.get("palavra_chave") or None,
         "gancho": dados["gancho"].strip(),
     })
+    if secao.get("_reuso"):
+        fm["reaproveita"] = [p for p, _g, _f in secao["_reuso"]]  # registro: de quais peças esta seção já havia saído
     if secao.get("artigo"):
         fm["origem"] = "artigo"  # resumo do artigo inteiro (redes/artigos.py): o registro em ic_redes_artigo aponta para esta peça
     if collab:
@@ -740,13 +798,17 @@ def gerar_lote(marca, quantidade, motor, site=None, site_dir=None, hoje=None, gr
     não recorre a seção nenhuma (pauta de artigo com o estoque saudável)."""
     regras = carregar_regras(marca)
     site = site or Site(regras["site"], site_dir, leitor)
-    usadas = usadas_da_marca(marca)
+    usadas = usadas_da_marca(marca, hoje, apos_dias_da(regras))
     fila_art, linha_de, reserv = ([], {}, set())
     if artigos_reg is not None:
         fila_art, linha_de, reserv = _fila_de_artigos(marca, regras, site, artigos_reg, gravar, log)
         if fila_art:
             log("%s: %d artigo(s) novo(s) do site na frente da fila" % (marca, len(fila_art)))
     fila = list(fila_art) if so_artigos else list(fila_art) + unidades_disponiveis(site, regras, usadas, excluir_urls=reserv)
+    if apos_dias_da(regras):  # reaproveitamento: anota em cada seção velha as peças anteriores (prompt, foto e registro)
+        for _pg, _sc in fila:
+            if not _sc.get("artigo"):
+                _sc["_reuso"] = anteriores_da_secao(marca, _pg["url"], _sc["slug"])
     log("%s: %d unidade(s) disponíveis (%d artigo(s) novo(s)); pedido: %d peça(s)" % (marca, len(fila), len(fila_art), quantidade))
     cats = (carregar_json_opcional(marca, "marca.json").get("arte_v2") or {}).get("categorias") or {}
     parceiros = regras["collab"].get("parceiros", [])

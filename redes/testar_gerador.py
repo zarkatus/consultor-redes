@@ -207,5 +207,38 @@ for caminho in kits:
     ok("%s: sem a palavra 'casa' nem 'agente' em voz/temas/palavras-chave" % m,
        not any(__import__("re").search(r"\bcasas?\b|\bagentes?\b", t, __import__("re").I) for t in [r["voz"]["tom"]] + r["temas"] + r["palavras_chave"] + r["voz"]["preferidos"]))
 
+
+# ---- Reaproveitamento de seção (CVO 06/12/2026): só seção não usada há >= 60 dias; ângulo, foto e texto novos; registro
+print("\n--- reaproveitamento de seção")
+_HOJE = datetime.date(2026, 12, 6)
+_pecas = [
+    {"_peca_id": "2026-09-01-mx-sec-a-01-instagram", "nota_origem": "https://x.test/a", "secao": "sec-a", "gancho": "Gancho antigo A"},
+    {"_peca_id": "2026-11-20-mx-sec-b-01-instagram", "nota_origem": "https://x.test/b", "secao": "sec-b", "gancho": "Gancho recente B"},
+    {"_peca_id": "sem-data-mx-sec-c", "nota_origem": "https://x.test/c", "secao": "sec-c", "gancho": ""},
+]
+_orig_listar = g.estoque.listar
+g.estoque.listar = lambda marca=None: list(_pecas)
+try:
+    ok("reuso desligado (padrão): toda seção já usada continua vedada",
+       g.usadas_da_marca("mx", _HOJE, None) == {("https://x.test/a", "sec-a"), ("https://x.test/b", "sec-b"), ("https://x.test/c", "sec-c")})
+    ok("reuso 60 dias: seção de 96 dias volta; a de 16 dias e a de data desconhecida seguem vedadas",
+       g.usadas_da_marca("mx", _HOJE, 60) == {("https://x.test/b", "sec-b"), ("https://x.test/c", "sec-c")})
+    ok("reuso 60 dias, CONTROLE NEGATIVO: seção de 16 dias NÃO volta", ("https://x.test/b", "sec-b") in g.usadas_da_marca("mx", _HOJE, 60))
+    ant = g.anteriores_da_secao("mx", "https://x.test/a", "sec-a")
+    ok("registro: anteriores da seção traz o id e o gancho da peça de origem", [(a, b) for a, b, _f in ant] == [("2026-09-01-mx-sec-a-01-instagram", "Gancho antigo A")])
+finally:
+    g.estoque.listar = _orig_listar
+ok("regras: apos_dias lido de reaproveitar_secao; ausente/zero/lixo = desligado",
+   (g.apos_dias_da({"reaproveitar_secao": {"apos_dias": 60}}), g.apos_dias_da({}), g.apos_dias_da({"reaproveitar_secao": {"apos_dias": 0}}),
+    g.apos_dias_da({"reaproveitar_secao": {"apos_dias": "x"}})) == (60, None, None, None))
+ok("prompt: seção reaproveitada pede ÂNGULO DIFERENTE e cita o gancho antigo; seção nova não leva o aviso",
+   "ÂNGULO" in g._aviso_reuso({"_reuso": [("p1", "Gancho antigo A", "foto1")]}) and "Gancho antigo A" in g._aviso_reuso({"_reuso": [("p1", "Gancho antigo A", "foto1")]})
+   and g._aviso_reuso({}) == "")
+_k = [f for f in os.listdir(os.path.join(g.RAIZ, "kit", "innconta", "fotos")) if f.endswith(".jpg")]
+_f1 = g._foto_da_marca("innconta", "chave-x")
+ok("foto nova: com a foto anterior excluída, a escolha nunca é a mesma (kit com >= 2 fotos)",
+   len(_k) < 2 or g._foto_da_marca("innconta", "chave-x", [_f1]) != _f1)
+
+
 print("\n%s" % ("TODAS AS PROVAS PASSARAM" if not FALHAS else "%d FALHA(S): %s" % (len(FALHAS), FALHAS)))
 sys.exit(1 if FALHAS else 0)
