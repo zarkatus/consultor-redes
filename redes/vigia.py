@@ -394,12 +394,17 @@ def checar_vitalidade(marca, perfil, agora, limite_dias=None):
         "publicação (PLAYBOOK 03/10).")]
 
 
-def checar_estoque(marca, linhas, pendentes, amanha, regras_arte, secoes=None, artigos=None):
+def checar_estoque(marca, linhas, pendentes, amanha, regras_arte, secoes=None, artigos=None, so_carrossel=False):
     """Estoque aprovado, furos na agenda e FONTE INÉDITA (artigos novos do site ainda não consumidos + seções antigas
     ainda não usadas). `artigos` = resumo de redes/artigos.py (None = não mediu)."""
     futuras = [r for r in linhas if r.get("status") == "aprovado" and not r.get("publicado_em")
                and (r.get("canal") or "instagram") == "instagram"
                and (not _data(r.get("data_publicacao")) or _data(r["data_publicacao"]) >= amanha)]
+    # 06/12/2026 (fio redes-status-portoes): ESTOQUE FANTASMA. Marca com `instagram_so_carrossel` nao publica peca que nao
+    # seja carrossel (o calendario nao a data e o publicador a recusa), mas ela seguia contando como estoque e escondia
+    # a necessidade de reposicao (incorpbuilding: 7 'aprovadas' feed, 0 postaveis, sem repor ha semanas).
+    fantasmas = [r for r in futuras if so_carrossel and r.get("formato") != "carrossel"]
+    futuras = [r for r in futuras if r not in fantasmas]
     dias = {_data(r.get("data_publicacao")) for r in futuras if _data(r.get("data_publicacao"))}
     janela = [amanha + datetime.timedelta(days=i) for i in range(LIMITES["furo_dias"])]
     furos = [d.isoformat() for d in janela if d not in dias]
@@ -407,7 +412,7 @@ def checar_estoque(marca, linhas, pendentes, amanha, regras_arte, secoes=None, a
     novos = art["novos"] if art else None
     fonte = None if secoes is None else secoes + (novos or 0)
     num = {"aprovadas_a_publicar": len(futuras), "sem_data": sum(1 for r in futuras if not r.get("data_publicacao")),
-           "pendentes_revisao": len(pendentes), "furos_7d": furos, "secoes_no_site": secoes,
+           "pendentes_revisao": len(pendentes), "estoque_fantasma": len(fantasmas), "furos_7d": furos, "secoes_no_site": secoes,
            "artigos_novos": novos, "fonte_inedita": fonte}
     anoms = []
     if fonte is not None and fonte < LIMITES["fonte_min"]:
@@ -830,7 +835,7 @@ def rodar(fontes=None, qa=False, injetar=None, so_marcas=None, agora=None, regra
             anomalias += checar_artigos(m, art)
             n3, a3 = checar_estoque(m, linhas_estoque, pendentes_estoque, amanha,
                                     bool(_arte_v2(m)), None if rapida else fontes.secoes_disponiveis(m, reserv),
-                                    None if rapida else art)
+                                    None if rapida else art, bool((marcas.carregar(m) or {}).get("instagram_so_carrossel")))
             num["estoque"] = n3
             anomalias += a3
             # artigo novo vira pauta mesmo com o estoque saudável (a reposição por estoque baixo, se houver, sobrescreve

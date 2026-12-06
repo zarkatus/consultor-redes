@@ -564,6 +564,25 @@ num, an, _ = vigia.checar_runs(200, [_run(1, "cancelled")], AGORA, {"1"})
 checar("P8 run já anunciado não repete", [x["chave"] for x in an if x["chave"] == "run_vermelho"], [])
 
 
+
+# ---- Estoque fantasma (06/12/2026, fio redes-status-portoes): aprovada que a trava de carrossel recusa não é estoque
+print("\n--- estoque fantasma (marca instagram_so_carrossel)")
+AMANHA = HOJE + datetime.timedelta(days=1)
+feed7 = [{"id": "ph%d" % i, "peca_id": "ph-feed-%d" % i, "status": "aprovado", "canal": "instagram", "formato": "feed",
+          "data_publicacao": None, "publicado_em": None} for i in range(7)]
+n, a = vigia.checar_estoque("ph", feed7, [], AMANHA, True, 4, None, so_carrossel=True)
+checar("fantasma: 7 'aprovadas' feed em marca só-carrossel -> estoque 0, fantasma 7, repor pedido",
+       (n["aprovadas_a_publicar"], n["estoque_fantasma"], [x["cura"] for x in a if x["chave"] == "estoque_baixo:ph"]),
+       (0, 7, ["repor:7"]))
+n, a = vigia.checar_estoque("ph", feed7, [], AMANHA, True, 4, None, so_carrossel=False)
+checar("fantasma CONTROLE NEGATIVO: mesma fila em marca sem a trava continua contando (7, sem alerta de estoque)",
+       (n["aprovadas_a_publicar"], n["estoque_fantasma"], [x["chave"] for x in a if x["chave"].startswith("estoque_baixo")]),
+       (7, 0, []))
+car7 = [dict(r, formato="carrossel") for r in feed7]
+n, a = vigia.checar_estoque("ph", car7, [], AMANHA, True, 4, None, so_carrossel=True)
+checar("fantasma CONTROLE NEGATIVO: 7 carrosséis em marca só-carrossel contam", (n["aprovadas_a_publicar"], n["estoque_fantasma"]), (7, 0))
+
+
 print("\n===")
 if FALHAS:
     print("FALHOU (%d):" % len(FALHAS))
