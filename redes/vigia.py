@@ -1001,8 +1001,8 @@ def status_da_reposicao(marca):
     try:
         import gerador  # noqa: E402
         return "rascunho" if gerador.carregar_regras(marca).get("reposicao_retida") else "aprovado"
-    except Exception:  # noqa: BLE001 - sem regras legíveis não retém (comportamento anterior)
-        return "aprovado"
+    except Exception:  # noqa: BLE001 - guarda de publicação FALHA FECHADA (PAR-01a): sem regras legíveis, retém
+        return "rascunho"
 
 
 def repor(plano, log=print):

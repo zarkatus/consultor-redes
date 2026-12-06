@@ -599,7 +599,7 @@ try:
     def _quebra(m):
         raise OSError("sem regras")
     _g.carregar_regras = _quebra
-    checar("retida: regras ilegíveis não retém (falha aberta, comportamento anterior)", vigia.status_da_reposicao("mx"), "aprovado")
+    checar("retida: regras ilegíveis -> FALHA FECHADA (rascunho; PAR-01a, ECH-01d)", vigia.status_da_reposicao("mx"), "rascunho")
 finally:
     _g.carregar_regras = _orig_regras
 
