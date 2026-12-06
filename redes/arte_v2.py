@@ -388,12 +388,13 @@ MEDE = """() => {
 }"""
 
 
-def _enxugar(caminho):
+def _enxugar(caminho, foto_clara=False):
     """Reduz o PNG (o degradê de fundo pesa ~2 MB): 256 cores com difusão, regravado em RGB (o Instagram
     não recebe PNG paletado). Não altera dimensões nem o texto; é só o peso do arquivo no repositório."""
     from PIL import Image
     im = Image.open(caminho).convert("RGB")
-    q = im.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+    # foto nítida: sem difusão o céu/pele posterizam (visto na prévia v3); com Floyd-Steinberg fica fotográfico e ainda leve
+    q = im.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.FLOYDSTEINBERG if foto_clara else Image.Dither.NONE)
     q.convert("RGB").save(caminho, "PNG", optimize=True)
 
 
@@ -418,7 +419,7 @@ def _renderizar(browser, html, F, saida, fmt, ajustavel=True):
         if ok or tam <= 46:
             page.screenshot(path=saida, clip={"x": 0, "y": 0, "width": F["w"], "height": F["h"]})
             page.close()
-            _enxugar(saida)
+            _enxugar(saida, foto_clara='veil fc' in html)
             break
         page.close()
         tam -= 3
