@@ -199,7 +199,7 @@ class Fontes:
         try:
             import gerador  # noqa: E402
             r = gerador.carregar_regras(marca)
-            return len(gerador.unidades_disponiveis(gerador.Site(r["site"]), r, gerador.usadas_da_marca(marca), excluir_urls=excluir))
+            return len(gerador.unidades_disponiveis(gerador.Site(r["site"]), r, gerador.usadas_da_marca(marca, None, gerador.apos_dias_da(r)), excluir_urls=excluir))
         except Exception as e:  # noqa: BLE001
             print("seções do site de %s indisponíveis (%s)" % (marca, str(e)[:80]))
             return None
