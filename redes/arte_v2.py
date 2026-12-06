@@ -141,6 +141,8 @@ html,body{background:#14110D}
 .veil{inset:0;background:linear-gradient(180deg,rgba(20,17,13,.72) 0%,rgba(20,17,13,.80) 38%,rgba(20,17,13,.90) 62%,rgba(20,17,13,.93) 100%);z-index:1}
 .faixa{left:0;right:0;top:0;height:7px;z-index:3}
 .sel{display:flex;align-items:center;gap:14px;white-space:nowrap}
+.selw{display:flex;flex-direction:column;gap:10px}
+.pasta{font-weight:600;font-size:30px;letter-spacing:.14em;text-transform:uppercase;color:#F0EBDD;white-space:nowrap}
 .sel svg{width:36px;height:36px;flex:none}
 .sel .k{font-size:27px;letter-spacing:.15em}
 .p:after{content:'';position:absolute;inset:0;background:url("GRAO");opacity:0;mix-blend-mode:screen;z-index:9;pointer-events:none}
@@ -232,10 +234,15 @@ def _cat(marca, categoria):
 
 def _selo(marca, spec):
     nome, cor, icone = _cat(marca, spec["categoria"])
-    frente = spec.get("frente_rotulo")
+    pasta = spec.get("pasta_nome")
+    frente = None if pasta else spec.get("frente_rotulo")  # com pasta oficial, ela substitui o rótulo livre da frente
     rotulo = nome + (" <span>·</span> " + frente if frente else "")
-    return ('<div class="sel"><svg viewBox="0 0 36 36" fill="none" stroke="%s" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">%s</svg>'
-            '<div class="k" style="color:%s">%s</div></div>' % (cor, icone, cor, rotulo))
+    sel = ('<div class="sel"><svg viewBox="0 0 36 36" fill="none" stroke="%s" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">%s</svg>'
+           '<div class="k" style="color:%s">%s</div></div>' % (cor, icone, cor, rotulo))
+    if not pasta:
+        return sel
+    # 06/12/2026 (CVO: "tudo da InnConta precisa identificar a que pasta funciona"): marca · pasta, sempre visível, sob o selo da categoria
+    return '<div class="selw">%s<div class="pasta">%s · %s</div></div>' % (sel, tema(marca)["nome"], pasta)
 
 
 def _fundo(marca, spec):
@@ -455,7 +462,8 @@ def texto_da_arte(spec, marca="innconta"):
     """Texto que aparece na arte, em ordem de leitura (vai ao frontmatter `texto_arte` e à guarda)."""
     c = spec.get("card") or {}
     nome = _cat(marca, spec["categoria"])[0]
-    partes = [nome + (" · " + spec["frente_rotulo"] if spec.get("frente_rotulo") else ""), spec.get("titulo", "")]
+    partes = [nome + (" · " + spec["frente_rotulo"] if spec.get("frente_rotulo") and not spec.get("pasta_nome") else ""),
+              ("%s · %s" % (tema(marca)["nome"], spec["pasta_nome"])) if spec.get("pasta_nome") else "", spec.get("titulo", "")]
     if c.get("tipo") == "numero":
         partes.append("%s: %s %s, %s" % (c.get("rotulo", ""), c.get("valor", ""), c.get("unidade", ""), c.get("texto", "")))
     elif c:

@@ -71,7 +71,7 @@ for nome, texto, origem, deve in FRENTE:
         FALHAS.append("link de frente: %s" % nome)
 print("=" * 3 + " arte v2 (25/09/2026): peça estática de Instagram sem `arte: v2` + `ilustracao:` NÃO publica ==")
 OK_ = {"canal": "instagram", "formato": "imagem_feed", "arte": "v2", "ilustracao": "energia", "foto": "energia", "categoria": "pergunta",
-       "texto_arte": "Pergunta da mesa · Energia / ..."}
+       "pasta": "energia", "texto_arte": "Pergunta da mesa / InnConta · Energia / Título / O que a página diz: Texto completo."}
 ARTE = [
     # (nome, peça, deve_passar)
     ("controle positivo: imagem_feed completa", OK_, True),
@@ -85,6 +85,13 @@ ARTE = [
     ("adversária: categoria inválida", dict(OK_, categoria="novidade"), False),
     ("adversária: selo não bate com a categoria", dict(OK_, categoria="oficio"), False),
     ("adversária: carrossel sem arte", {"canal": "instagram", "formato": "carrossel"}, False),
+    # PASTA (CVO 06/12/2026: "tudo da InnConta precisa identificar a que pasta funciona") + texto cortado (COORD 06/12)
+    ("pasta: adversária: sem `pasta`", {k: v for k, v in OK_.items() if k != "pasta"}, False),
+    ("pasta: adversária: pasta fora da lista oficial", dict(OK_, pasta="inventada"), False),
+    ("pasta: adversária: arte não mostra a pasta (selo ausente do texto_arte)", dict(OK_, texto_arte="Pergunta da mesa / Título / O que a página diz: Texto completo."), False),
+    ("pasta: adversária: foto de outro tema (juridico numa peça de energia)", dict(OK_, foto="juridico"), False),
+    ("pasta: legado anterior à regra (peça de 2026-10-03) fica isento", {k: v for k, v in dict(OK_, _peca_id="2026-10-03-x-instagram").items() if k != "pasta"}, True),
+    ("pasta: controle: peça nova (2026-12-07) sem pasta BARRA", {k: v for k, v in dict(OK_, _peca_id="2026-12-07-x-instagram").items() if k != "pasta"}, False),
     ("vídeo fica fora da regra", {"canal": "instagram", "formato": "video"}, True),
     ("LinkedIn fica fora da regra", {"canal": "linkedin_pagina", "formato": "imagem_feed"}, True),
 ]
@@ -167,6 +174,47 @@ for nome, texto, deve_passar in CASA_ADVERSARIAS:
         FALHAS.append("controle 'casa': %s -> esperava %s, obteve %s (%s)" % (
             nome, "PASSOU" if deve_passar else "BARROU", "PASSOU" if ok else "BARROU", motivos))
 
+print("=" * 3 + " texto cortado no meio da frase (COORD 06/12/2026: cartão terminava em '...datas e') ==")
+CORTE = [
+    ("cartão: frase cortada em ligação ('datas e') BARRA", {"card": {"texto": "A norma fixa a janela de ponta em dias úteis, excluindo feriados nacionais e datas e"}}, False),
+    ("cartão: cortado sem pontuação final BARRA", {"card": {"texto": "A norma fixa a janela de ponta em dias úteis, excluindo feriados nacionais"}}, False),
+    ("cartão: frase inteira PASSA (controle positivo)", {"card": {"texto": "A norma fixa a janela de ponta em dias úteis."}}, True),
+    ("cartão: frase inteira que termina em 'uma.' PASSA (ponto fecha a frase)", {"card": {"texto": "Separe quem usa cada uma."}}, True),
+    ("lâmina terminando em 'que' BARRA", {"laminas": [{"texto": "O prazo é o mesmo para todos que"}]}, False),
+    ("lâmina inteira PASSA", {"laminas": [{"texto": "O prazo é o mesmo para todos."}]}, True),
+    ("título sem pontuação mas completo PASSA", {"titulo": "As três horas que decidem a conta inteira"}, True),
+    ("título cortado em 'de' BARRA", {"titulo": "As três horas que decidem a conta de"}, False),
+]
+for nome, spec, deve in CORTE:
+    motivos = guarda._checar_texto_cortado(spec)
+    certo = ((not motivos) == deve)
+    print(("OK   " if certo else "FALHA") + " - " + nome, motivos)
+    if not certo:
+        FALHAS.append("texto cortado: %s" % nome)
+import gerador  # noqa: E402
+_cf = gerador.corta_frase("A REN define o critério técnico. A norma fixa a janela de ponta em dias úteis, excluindo feriados nacionais e datas e outros eventos do calendário.", 90)
+certo = (_cf == "A REN define o critério técnico." and not guarda._checar_texto_cortado({"card": {"texto": _cf}}))
+print(("OK   " if certo else "FALHA") + " - gerador.corta_frase devolve frases inteiras (e a guarda aceita o resultado): " + repr(_cf))
+if not certo:
+    FALHAS.append("corta_frase: frases inteiras")
+_cf2 = gerador.corta_frase("A norma fixa a janela de ponta em dias úteis excluindo feriados nacionais e datas e outros eventos do calendário anual", 90)
+certo = (not guarda._checar_texto_cortado({"card": {"texto": _cf2}}) and not _cf2.rstrip(".").endswith((" e", " de", " que")))
+print(("OK   " if certo else "FALHA") + " - gerador.corta_frase: 1a frase longa corta na vírgula e fecha com ponto: " + repr(_cf2))
+if not certo:
+    FALHAS.append("corta_frase: frase longa")
+
+_R = json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "kit", "innconta", "regras.json"), encoding="utf-8"))
+for nome, pg, sc, esperado in [
+    ("pasta: tarifa de ponta da ANEEL -> energia", {"titulo": "Armazenamento", "url": "x"}, {"titulo": "As três horas", "texto": "A REN ANEEL define a tarifa do posto tarifário de ponta para a distribuidora."}, "energia"),
+    ("pasta: ressarcimento de crédito fiscal -> tributario", {"titulo": "Ressarcimento", "url": "x"}, {"titulo": "Crédito de imposto", "texto": "O ressarcimento de imposto na Receita Federal."}, "tributario"),
+    ("pasta: MDR do cartão -> recebiveis", {"titulo": "Cartão", "url": "x"}, {"titulo": "A conta do cartão", "texto": "O MDR e a antecipação de recebíveis."}, "recebiveis"),
+    ("pasta CONTROLE NEGATIVO: texto sem nenhuma palavra das pastas -> None (a guarda reprova a peça)", {"titulo": "Quem somos", "url": "x"}, {"titulo": "Missão", "texto": "Trabalhamos com seriedade."}, None),
+]:
+    got = gerador.classificar_pasta(_R, pg, sc)
+    certo = (got == esperado)
+    print(("OK   " if certo else "FALHA") + " - " + nome + " -> " + repr(got))
+    if not certo:
+        FALHAS.append(nome)
 print("\n===")
 if FALHAS:
     print("FALHOU (%d):" % len(FALHAS))
