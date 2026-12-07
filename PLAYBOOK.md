@@ -46,3 +46,10 @@ Como este código funciona e onde ele morde. Toda entrada leva data e sessão de
   Falha FECHADA (COORD 06/12, PAR-01a): se as regras da marca não puderem ser lidas na hora de gravar a peça, ela nasce `rascunho` (nunca `aprovado` por omissão).
 
 - **Pasta (frente) obrigatória e foto por tema, texto de arte nunca cortado** (06/12/2026, CVO via COORD: "tudo da InnConta precisa identificar a que pasta funciona"; sessão redes-status-portoes). `regras.json` da marca liga `exige_pasta: true` + `pastas: {chave: {nome, fotos[], palavras[]}}` (agnóstico: outra marca liga depois). `gerador.classificar_pasta` escolhe a pasta por palavras (seção ×3, página ×2, texto ×1; sem acerto = a peça NÃO nasce); a MESMA chave define a foto (`_foto_da_marca(..., candidatas=pasta.fotos)`), o selo visível "Marca · Pasta" (`arte_v2._selo`, `texto_arte`) e a linha na legenda. `guarda._checar_pasta` reprova sem pasta válida, sem o selo no `texto_arte` ou com foto de outro tema; `exige_pasta_desde` isenta o legado já aprovado (só encolhe) e `pasta_isenta_categorias` (feriado, ofício) isenta datas fixas por regra. Texto cortado: `gerador.corta_frase` entrega frases inteiras (nunca "...datas e") e `guarda._checar_texto_cortado` reprova cartão sem pontuação final, lâmina/título terminando em ligação (e, de, que...). Provas com controle negativo em `testar_guarda.py`.
+
+## Pastas (frentes) das peças · 07/12/2026 (fio redes-status-portoes)
+- Fonte única: `regras.json` -> `pastas_registro` (InnConta: `https://innconta.com.br/dados/pastas.json`), lido a cada execução por `redes/pastas.py`. Não recriar espelho nem lista de nomes no código.
+- `regras.pastas` é só overlay (fotos e palavras do classificador). Pasta nova do site entra sozinha, mas sem overlay ganha foto aleatória do kit e palavras tiradas do nome: declarar as duas.
+- Registro ilegível = zero pastas: a guarda reprova e nada é publicado (proposital).
+- Linha na legenda e no selo: "Marca · Pasta", a mesma do site. `idioma` da peça escolhe `nome_en`/`nome_es`; o gerador hoje só escreve em português.
+- Palavra do classificador casa no começo de palavra; até 4 letras, só palavra inteira ("cri" casava "criança").

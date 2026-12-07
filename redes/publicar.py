@@ -58,6 +58,7 @@ import alcance  # noqa: E402
 import arte_sob_demanda  # noqa: E402
 import estoque  # noqa: E402
 import guarda  # noqa: E402
+import pastas  # noqa: E402
 import marcas  # noqa: E402
 import publicar_instagram  # noqa: E402
 import publicar_linkedin  # noqa: E402
@@ -153,37 +154,30 @@ def _texto_final(row, peca):
     return row.get("texto_aprovado") or peca.get("_corpo", "")
 
 
-# Pasta (frente) da InnConta no Instagram (CVO 26/10/2026: "sem informar a que pasta aquele post pertence").
-# O selo da arte ja nomeia a pasta; a legenda tinha o nome so as vezes (so o link em varias pecas).
-_PASTAS = {"fiscal": "Fiscal", "juridico": "Jurídico", "energia": "Energia", "recebiveis": "Recebíveis",
-           "contas-consumo": "Contas de consumo", "reg-tributaria": "Regularização tributária", "passivo": "Passivo",
-           "reg-imobiliaria": "Regularização imobiliária", "patrimonial": "Patrimonial", "compras": "Compras",
-           "territorio": "Território", "folha": "Folha", "conformidade": "Conformidade",
-           "recovery": "Recuperação de ativos", "construcao": "Construção e execução de obra", "engenharia": "Engenharia"}
-_FRENTE_NO_TEXTO = re.compile(r"innconta\.com\.br/frente/([a-z0-9\-]+)", re.I)
-
-
-def _pasta_da_peca(peca, texto):
-    """Nome da pasta da peca (slug em `nota_origem` ou no link do corpo) — ou None (feriado/data comemorativa)."""
-    for fonte in (str(peca.get("nota_origem") or ""), texto or ""):
-        m = _FRENTE_NO_TEXTO.search(fonte)
-        if m:
-            slug = m.group(1).lower()
-            return _PASTAS.get(slug) or slug.replace("-", " ").capitalize()
-    return None
+# Pasta (frente) na legenda (CVO 26/10/2026: "sem informar a que pasta aquele post pertence"). Vale para toda marca com
+# `exige_pasta`; o nome vem SEMPRE do registro oficial (redes/pastas.py), nunca de lista no código (07/12/2026).
+_FRENTE_NO_TEXTO = re.compile(r"/frente/([a-z0-9\-]+)", re.I)
 
 
 def _com_pasta(texto, peca, marca):
-    """InnConta/Instagram: a legenda diz a pasta logo apos o gancho (2o paragrafo). Idempotente: se a linha
-    ja existe, nao repete (reconciliacao `achar_post_recente` compara com este mesmo texto)."""
-    if marca != "innconta" or not texto or "Pasta InnConta:" in texto:
+    """A legenda diz "Marca · Pasta" (a mesma linha do site), logo após o gancho. Slug: `pasta` da peça, senão link
+    /frente/<slug>. Idempotente (reconciliação `achar_post_recente` compara com este mesmo texto)."""
+    regras = guarda._regras_da_marca(marca)
+    if not texto or not regras.get("exige_pasta"):
         return texto
-    pasta = _pasta_da_peca(peca, texto)
-    if not pasta:
+    nomes = pastas.carregar(regras, marca, peca.get("idioma"))
+    slug = str(peca.get("pasta") or "").strip()
+    if slug not in nomes:
+        achados = [m.group(1).lower() for fonte in (str(peca.get("nota_origem") or ""), texto)
+                   for m in _FRENTE_NO_TEXTO.finditer(fonte)]
+        slug = next((a for a in achados if a in nomes), None)
+    if not slug:
         return texto
-    linha = "📂 Pasta InnConta: %s" % pasta
+    linha = "%s · %s" % (regras.get("nome") or marca, nomes[slug]["nome"])
+    if linha in texto:
+        return texto
     partes = texto.split("\n\n", 1)
-    return partes[0] + "\n\n" + linha + ("\n\n" + partes[1] if len(partes) > 1 else "")
+    return partes[0] + "\n\n\U0001F4C2 " + linha + ("\n\n" + partes[1] if len(partes) > 1 else "")
 
 
 # Falha ao ler o banco segue PAUSANDO (falha fechada: não publica às cegas), mas o processo sai com exit 1 no fim
