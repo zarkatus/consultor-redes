@@ -397,6 +397,15 @@ def _checar_pasta(peca, spec, marca):
     return []
 
 
+def _foto_clara(kit):
+    """`marca.json` -> `arte_v2.foto_clara`: a arte da marca não leva ilustração. Ilegível = False (falha fechada)."""
+    try:
+        with open(os.path.join(kit, "marca.json"), encoding="utf-8") as fh:
+            return bool((json.load(fh).get("arte_v2") or {}).get("foto_clara"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def checar_arte(peca, marca="innconta"):
     """Trava da arte v2 (ordem do CVO, 25/09/2026: "não podemos ter postagens só com textos"; rodada 2: foto de
     fundo + categorias). Devolve a lista de motivos (vazia = ok). Toda peça estática de Instagram (imagem_feed,
@@ -419,7 +428,7 @@ def checar_arte(peca, marca="innconta"):
     kit = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kit", marca)
     spec = _spec_da_arte(peca, marca)
     ilustracao = str(peca.get("ilustracao") or spec.get("ilustracao") or "").strip()
-    if not ilustracao:
+    if not ilustracao and not _foto_clara(kit):  # foto clara (PEM-01h): a foto é o herói e segue obrigatória abaixo
         if os.path.isdir(os.path.join(kit, "ilustracoes")):
             motivos.append("`arte: v2` sem `ilustracao:` (toda peça leva a ilustração da sua frente)")
         elif not os.path.isfile(os.path.join(kit, "logo.svg")):
