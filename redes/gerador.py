@@ -644,6 +644,11 @@ def _sem_acento(t):
     return "".join(c for c in unicodedata.normalize("NFKD", t or "") if not unicodedata.combining(c)).lower()
 
 
+def _padrao_palavra(p):
+    """Radical casa no começo de palavra ("tribut", "recebiv"); termo de até 4 letras só como palavra inteira ("cri", "cpr")."""
+    return r"(?<![a-z0-9])" + re.escape(p) + (r"(?![a-z0-9])" if len(p) <= 4 else "")
+
+
 def classificar_pasta(regras, pagina, secao):  # noqa: C901
     """Pasta (frente) da peça: chave de `regras.pastas` por palavras na seção (peso 3), na página (2) e no texto (1);
     `secao['pasta']` explícita vence. Sem acerto = None (com `exige_pasta`, a peça não nasce: a guarda reprova)."""
@@ -655,7 +660,7 @@ def classificar_pasta(regras, pagina, secao):  # noqa: C901
               (1, _sem_acento(secao.get("texto"))[:6000]))
     melhor, pts = None, 0
     for chave, cfg in pastas.items():
-        s = sum(peso * campo.count(_sem_acento(p)) for peso, campo in campos for p in (cfg.get("palavras") or []))
+        s = sum(peso * len(re.findall(_padrao_palavra(_sem_acento(p)), campo)) for peso, campo in campos for p in (cfg.get("palavras") or []))
         if s > pts:
             melhor, pts = chave, s
     return melhor

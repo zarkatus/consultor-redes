@@ -377,15 +377,15 @@ def _checar_pasta(peca, spec, marca):
     m_id = re.match(r"(\d{4}-\d{2}-\d{2})", str(peca.get("_peca_id") or ""))
     if desde and m_id and m_id.group(1) < desde:
         return []
-    import pastas as _pastas  # noqa: E402 - leitura única: registro oficial (kit/<marca>/pastas-oficiais.json) + overlay
-    pastas = _pastas.carregar(r, marca)
+    import pastas as _pastas  # noqa: E402 - leitura única: registro oficial (`pastas_registro`) + overlay
+    pastas = _pastas.carregar(r, marca, peca.get("idioma"))
     chave = str(peca.get("pasta") or spec.get("pasta") or "").strip()
     if chave not in pastas:
         return ["sem pasta (frente) válida: `pasta:` ausente ou fora da lista oficial (%d pastas)" % len(pastas)]
     esperado = "%s · %s" % (r.get("nome") or marca, pastas[chave]["nome"])
     ta = _normaliza(str(peca.get("texto_arte") or ""))
     # selo com nome fora da lista oficial (apelido interno, nome antigo): reprova
-    oficiais = {_normaliza(n) for n in _pastas.nomes_oficiais(r, marca)}
+    oficiais = {_normaliza(n) for n in _pastas.nomes_oficiais(r, marca, peca.get("idioma"))}
     for m_selo in re.finditer(re.escape(_normaliza(r.get("nome") or marca)) + r" · ([^/]+?)(?: / |$)", ta):
         if m_selo.group(1).strip() not in oficiais:
             return ["selo da pasta com nome fora da lista oficial: '%s'" % m_selo.group(1).strip()]
