@@ -53,3 +53,5 @@ Como este código funciona e onde ele morde. Toda entrada leva data e sessão de
 - Registro ilegível = zero pastas: a guarda reprova e nada é publicado (proposital).
 - Linha na legenda e no selo: "Marca · Pasta", a mesma do site. `idioma` da peça escolhe `nome_en`/`nome_es`; o gerador hoje só escreve em português.
 - Palavra do classificador casa no começo de palavra; até 4 letras, só palavra inteira ("cri" casava "criança").
+- LIMITE CONHECIDO (não é defeito): o gerador escreve só em português. Em EN/ES, só a linha da pasta tem prova.
+- Teste que é portão de publicação não fixa a contagem de pastas: pasta nova no site travaria todas as marcas.

@@ -220,7 +220,7 @@ import pastas as _pst  # noqa: E402
 import caixa as _cx  # noqa: E402
 _OF = _pst.oficiais("innconta")
 for nome, cond in [
-    ("registro oficial da InnConta tem as 57 pastas", len(_OF) == 57),
+    ("registro publicado lido ao rodar (57 ou mais pastas; contagem exata travaria tudo na pasta nova)", len(_OF) >= 57),
     ("'Crédito e Funding' NÃO é pasta oficial (apelido interno morto)", "Crédito e Funding" not in set(_OF.values())),
     ("'Crédito estruturado' e 'Funding para empresas médias e grandes' são oficiais (repo real)", {"Crédito estruturado", "Funding para empresas médias e grandes"} <= set(_OF.values())),
     ("slug fora do registro não vira pasta (overlay inventado é ignorado)", "inventada" not in _pst.carregar({"marca": "innconta", "pastas": {"inventada": {"nome": "Inventada", "fotos": []}}}, "innconta")),
