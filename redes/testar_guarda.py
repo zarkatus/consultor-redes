@@ -78,7 +78,7 @@ ARTE = [
     ("controle positivo: carrossel completo", dict(OK_, formato="carrossel"), True),
     ("adversária: sem `arte` (só texto, o defeito real)", {"canal": "instagram", "formato": "imagem_feed"}, False),
     ("adversária: `arte: v1`", dict(OK_, arte="v1"), False),
-    ("adversária: sem ilustração", {k: v for k, v in OK_.items() if k != "ilustracao"}, False),
+    ("InnConta é foto clara: sem ilustração passa (sem foto clara, ver o fim do arquivo)", {k: v for k, v in OK_.items() if k != "ilustracao"}, True),
     ("adversária: sem foto", {k: v for k, v in OK_.items() if k != "foto"}, False),
     ("adversária: foto inexistente", dict(OK_, foto="nao-existe"), False),
     ("adversária: sem categoria", {k: v for k, v in OK_.items() if k != "categoria"}, False),
@@ -279,6 +279,20 @@ except ImportError:
     print("(aviso) playwright indisponível aqui: prova do número colado ficou para o ambiente com navegador")
 
 print("\n===")
+# foto clara (07/12/2026): a guarda exigia ilustração que a arte não desenha e barrou as 6 peças aprovadas de 06/12
+_FC = {"canal": "instagram", "formato": "feed", "arte": "v2", "foto": "recovery", "categoria": "marco", "pasta": "credito",
+       "texto_arte": "Marco / InnConta · Crédito estruturado / Título."}
+for nome, peca, quer in (("foto clara sem ilustração passa", _FC, False), ("foto clara SEM FOTO barra", dict(_FC, foto=""), True)):
+    got = guarda.checar_arte(peca, "innconta")
+    barrou = any(("ilustra" in m) or ("foto" in m) for m in got)
+    print(("OK   - " if barrou == quer else "FALHA - ") + nome, got)
+    if barrou != quer:
+        FALHAS.append(nome)
+_fc, guarda._foto_clara = guarda._foto_clara, lambda kit: False
+if not any("ilustra" in m for m in guarda.checar_arte(_FC, "innconta")):
+    FALHAS.append("marca sem foto clara deixou passar peça sem ilustração")
+guarda._foto_clara = _fc
+
 if FALHAS:
     print("FALHOU (%d):" % len(FALHAS))
     for f in FALHAS:

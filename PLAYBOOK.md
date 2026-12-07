@@ -55,3 +55,4 @@ Como este código funciona e onde ele morde. Toda entrada leva data e sessão de
 - Palavra do classificador casa no começo de palavra; até 4 letras, só palavra inteira ("cri" casava "criança").
 - LIMITE CONHECIDO (não é defeito): o gerador escreve só em português. Em EN/ES, só a linha da pasta tem prova.
 - Teste que é portão de publicação não fixa a contagem de pastas: pasta nova no site travaria todas as marcas.
+- `arte_v2.foto_clara` dispensa `ilustracao` na guarda (a foto continua obrigatória). Mudou o desenho da arte: rodar `checar_arte` inteira no estoque aprovado, não só a regra nova (6 peças ficaram barradas de 06 a 07/12).
