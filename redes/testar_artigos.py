@@ -256,7 +256,7 @@ try:
     reg = RegFalso()
     a.detectar("mx", rk, reg, usadas=a.usadas_do_estoque("mx", rk), ler=leitor)
     ok("detecção no kit temporário: 2 artigos novos", len(a.pendentes("mx", reg)) == 2)
-    feitas, _ = g.gerar_lote("mx", 3, motor_mock, hoje=HOJE, log=lambda *_: None, leitor=leitor, artigos_reg=reg)
+    feitas, _ = g.gerar_lote("mx", 3, motor_mock, hoje=HOJE, log=lambda *_: None, leitor=leitor, artigos_reg=reg, barrar_repetida=False)
     pecas = sorted(estoque.listar("mx"), key=lambda p: int(p["_peca_id"].split("-")[-2]))
     ok("3 peças: as 2 PRIMEIRAS são dos artigos (prioridade), a 3ª de seção antiga",
        len(pecas) == 3 and [p.get("origem") for p in pecas] == ["artigo", "artigo", None] and "/insights/" not in pecas[2]["nota_origem"])
@@ -273,9 +273,9 @@ try:
        sum(1 for p in pecas if "/insights/" in p["nota_origem"]) == 2)
     # 2ª execução: nada repete
     PROMPTS.clear()
-    feitas2, _ = g.gerar_lote("mx", 2, motor_mock, hoje=HOJE, log=lambda *_: None, leitor=leitor, artigos_reg=reg, so_artigos=True)
+    feitas2, _ = g.gerar_lote("mx", 2, motor_mock, hoje=HOJE, log=lambda *_: None, leitor=leitor, artigos_reg=reg, so_artigos=True, barrar_repetida=False)
     ok("2ª execução só de artigos: 0 peça (nenhum artigo novo; não recorre a seção)", feitas2 == [] and PROMPTS == [])
-    feitas3, _ = g.gerar_lote("mx", 2, motor_mock, hoje=HOJE, log=lambda *_: None, leitor=leitor, artigos_reg=reg)
+    feitas3, _ = g.gerar_lote("mx", 2, motor_mock, hoje=HOJE, log=lambda *_: None, leitor=leitor, artigos_reg=reg, barrar_repetida=False)
     ok("2ª execução normal: só seções, nenhuma de /insights/",
        len(feitas3) == 2 and all("/insights/" not in estoque.ler(estoque.caminho("mx", pid))["nota_origem"] for pid, _f, _c in feitas3))
     # Conselho aprova -> consumido; depois o artigo não volta nem por detecção nem por pendência
@@ -316,18 +316,18 @@ try:
     # adversarial: página do artigo removida (404) -> descartado definitivo
     reg3.inserir([{"marca": "mc", "url": "https://exemplo.test/insights/sumiu", "status": "novo"}])
     reg3.por_url("https://exemplo.test/insights/sumiu")["visto_em"] = "2026-10-09T00:00:00+00:00"
-    g.gerar_lote("mc", 1, motor_mock, hoje=HOJE, log=lambda *_: None, leitor=leitor, artigos_reg=reg3, so_artigos=True)
+    g.gerar_lote("mc", 1, motor_mock, hoje=HOJE, log=lambda *_: None, leitor=leitor, artigos_reg=reg3, so_artigos=True, barrar_repetida=False)
     ok("página do artigo saiu do site (404) -> 'descartado' com motivo", reg3.por_url("https://exemplo.test/insights/sumiu")["status"] == "descartado"
        and "saiu do site" in reg3.por_url("https://exemplo.test/insights/sumiu")["motivo"])
 
     # adversarial: banco fora -> artigo espera e NÃO é consumido por seção
     rk4 = monta_kit("mb")
-    f4, _ = g.gerar_lote("mb", 6, motor_mock, hoje=HOJE, log=lambda *_: None, leitor=leitor, artigos_reg=RegFalso(quebrado=True))
+    f4, _ = g.gerar_lote("mb", 6, motor_mock, hoje=HOJE, log=lambda *_: None, leitor=leitor, artigos_reg=RegFalso(quebrado=True), barrar_repetida=False)
     ok("banco fora: gera de seções e NENHUMA peça sai de página de artigo",
        len(f4) == 6 and all("/insights/" not in estoque.ler(estoque.caminho("mb", pid))["nota_origem"] for pid, _f, _c in f4))
     # controle: sem registro (chamada antiga), comportamento anterior intacto
     rk5 = monta_kit("ma")
-    f5, _ = g.gerar_lote("ma", 3, motor_mock, hoje=HOJE, log=lambda *_: None, leitor=leitor)
+    f5, _ = g.gerar_lote("ma", 3, motor_mock, hoje=HOJE, log=lambda *_: None, leitor=leitor, barrar_repetida=False)
     ok("controle: sem registro de artigos, o gerador segue como antes (seções, nenhuma peça 'origem: artigo')",
        len(f5) == 3 and not any(estoque.ler(estoque.caminho("ma", p)).get("origem") for p, _f, _c in f5))
 finally:
