@@ -56,3 +56,10 @@ Como este código funciona e onde ele morde. Toda entrada leva data e sessão de
 - LIMITE CONHECIDO (não é defeito): o gerador escreve só em português. Em EN/ES, só a linha da pasta tem prova.
 - Teste que é portão de publicação não fixa a contagem de pastas: pasta nova no site travaria todas as marcas.
 - `arte_v2.foto_clara` dispensa `ilustracao` na guarda (a foto continua obrigatória). Mudou o desenho da arte: rodar `checar_arte` inteira no estoque aprovado, não só a regra nova (6 peças ficaram barradas de 06 a 07/12).
+
+## Bateria parada por conteúdo · 24/12/2026 (aberto 1223-269)
+- **De 15 a 24/12 nenhuma marca publicou**: `testar_conselho.py` exigia que NENHUM par do estoque da InnConta chegasse a 0,60 de semelhança, rascunho inclusive. Em 14/12 (20:57 UTC) a reposição gravou um rascunho 65% igual a uma peça aprovada; o código não mudou, o dado sim, e todo run pesado (publicar, conselho, métricas, lote, informe) passou a falhar.
+- Agora: a regra vale inteira para a FILA (`status: aprovado`); par com rascunho é anotado no log público (`pares_repetidos_fora_da_fila=N`) e a bateria prova que a trava do Conselho barraria a 2ª peça. Na origem, `gerador.gerar_lote` descarta a peça que passa do limiar contra o estoque da própria marca (`repetida_no_estoque`).
+- **Antes de liberar as retidas da InnConta (`rascunho` para `aprovado`)**: rodar `testar_conselho.py` local. Há 5 pares repetidos entre elas; se as duas de um par forem para a fila, a bateria para tudo de novo, e com razão.
+- Run "success" de publicar não prova post: ler `publicadas=N` no log. De 05 a 14/12 a innovasphere deu `candidatas=1 publicadas=0` em todas as rodadas.
+- Bateria no Windows: dados ligados por junção faziam o `os.walk` entrar em `estoque/` (no Actions é symlink e ele não entra); o teste de "zero Claude" agora pula `kit` e `estoque` nos dois.

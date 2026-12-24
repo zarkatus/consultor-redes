@@ -137,7 +137,7 @@ try:
     estoque.RAIZ = os.path.join(TMP, "estoque")
     marca = monta_kit()
     logs = []
-    feitas, recusadas = g.gerar_lote(marca, 14, motor_mock, site=None, hoje=datetime.date(2026, 9, 29), gravar=True, log=logs.append, leitor=leitor)
+    feitas, recusadas = g.gerar_lote(marca, 14, motor_mock, site=None, hoje=datetime.date(2026, 9, 29), gravar=True, log=logs.append, leitor=leitor, barrar_repetida=False)
     ok("gerou as 14 peças pedidas", len(feitas) == 14)
     pecas = estoque.listar(marca)
     ok("todas nascem como rascunho, com nota_origem, fontes, alt_text, arte v2 e formato", all(p["status"] == "rascunho" and p["nota_origem"].startswith("https://exemplo.test/") and p["fontes"] and p["alt_text"]
@@ -155,7 +155,7 @@ try:
     ok("legenda de collab diz 'Em colaboração com' + @ do parceiro; peça sem collab não diz", all(("Em colaboração com" in p["_corpo"]) == bool(p.get("collab")) for p in pecas))
     ok("spec de arte gravado para toda peça (carrossel com N lâminas, so_quadros)", len(json.load(open(os.path.join(TMP, "estoque", marca, "_arte", "pecas-v2.json"), encoding="utf-8"))) == 14)
     # não repete seção já usada: segunda rodada GRAVANDO; nenhuma (nota_origem, secao) pode aparecer duas vezes
-    feitas2, _ = g.gerar_lote(marca, 3, motor_mock, hoje=datetime.date(2026, 9, 30), gravar=True, log=lambda *_: None, leitor=leitor)
+    feitas2, _ = g.gerar_lote(marca, 3, motor_mock, hoje=datetime.date(2026, 9, 30), gravar=True, log=lambda *_: None, leitor=leitor, barrar_repetida=False)
     todas = estoque.listar(marca)
     pares = [(p["nota_origem"], p["secao"]) for p in todas]
     ok("segunda rodada não reutiliza seção já usada (17 peças, 17 pares únicos)", len(feitas2) == 3 and len(todas) == 17 and len(set(pares)) == 17)
@@ -168,6 +168,17 @@ try:
     marca2 = monta_kit("marca-mente")
     f3, r3 = g.gerar_lote(marca2, 2, motor_mente, hoje=datetime.date(2026, 9, 29), gravar=True, log=lambda *_: None, leitor=leitor)
     ok("motor que inventa número não gera nenhuma peça (todas descartadas, nada gravado)", len(f3) == 0 and len(r3) >= 1 and estoque.listar(marca2) == [])
+
+    # peça que o Conselho recusaria por repetição não nasce (24/12/2026); o motor falso devolve sempre a mesma legenda
+    marca_r = monta_kit("marca-repete")
+    logs_r = []
+    fr, rr = g.gerar_lote(marca_r, 3, motor_mock, hoje=datetime.date(2026, 9, 29), gravar=True, log=logs_r.append, leitor=leitor)
+    ok("legenda repetida: só a 1ª peça nasce, as outras são descartadas com o motivo", len(fr) == 1 and len(estoque.listar(marca_r)) == 1
+       and rr and all(m[0].startswith("repetição:") for _u, _t, m in rr))
+    marca_l = monta_kit("marca-livre")
+    fl, _ = g.gerar_lote(marca_l, 3, motor_mock, hoje=datetime.date(2026, 9, 29), gravar=True, log=lambda *_: None, leitor=leitor, barrar_repetida=False)
+    ok("CONTROLE NEGATIVO: sem a barreira, as 3 repetidas nasceriam", len(fl) == 3)
+    ok("CONTROLE NEGATIVO: legenda diferente não é barrada", g.repetida_no_estoque(marca_r, "Contas de energia: a revisão tarifária muda a fatura da empresa em 2027.") == [])
 
     # cota esgotada: adia e registra, sem cair para provedor pago
     def motor_sem_cota(prompt):
