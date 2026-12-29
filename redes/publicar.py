@@ -484,6 +484,14 @@ def _ainda_nao_e_a_hora(marca, agora, so_peca_id):
     return False
 
 
+def sem_retiradas(marca, candidatas):
+    """Tira da rodada a peça marcada `retirado` no estoque (estoque.retirada)."""
+    fora = [c["peca_id"] for c in candidatas if estoque.retirada(marca, c["peca_id"])]
+    if fora:
+        print("retirada(s) no estoque, não publica: %s" % ", ".join(fora))
+    return [c for c in candidatas if c["peca_id"] not in fora]
+
+
 def limitar_ao_teto_diario(candidatas, teto, ja_hoje):
     """Regra pura (sem rede): no máximo `teto` posts de Instagram por dia por marca, contando os `ja_hoje`.
     As mais antigas saem primeiro (candidatas vêm ordenadas por data). LinkedIn não entra no teto.
@@ -536,6 +544,7 @@ def rodar(marca="innconta", modo_qa=False, so_peca_id=None, agora=None):
         )
         # defesa em profundidade: reaplica a regra pura no cliente (nunca confiar só na query).
         candidatas = [c for c in candidatas if elegivel_para_publicar(c, hoje)]
+        candidatas = sem_retiradas(marca, candidatas)  # antes do teto: a retirada é a mais antiga e tomaria a vaga todo dia
         teto = int(marcas.carregar(marca)["publicar"].get("max_por_dia") or 0)
         ja_hoje = _instagram_publicadas_hoje(marca, hoje)
         candidatas, adiadas = limitar_ao_teto_diario(candidatas, teto, ja_hoje)

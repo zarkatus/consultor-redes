@@ -95,6 +95,47 @@ for nome, (cands, teto, ja), (ids_esp, adiadas_esp) in casos:
     if not ok:
         FALHAS.append(nome)
 
+print("\n== peca `retirado` no estoque (29/12/2026): nao sai, nao toma a vaga do dia e o vigia nao a chama de atrasada ==")
+import tempfile  # noqa: E402
+import vigia  # noqa: E402
+
+est, raiz = publicar.estoque, publicar.estoque.RAIZ
+with tempfile.TemporaryDirectory() as est.RAIZ:
+    for pid, st in (("velha", "retirado"), ("nova", "aprovado")):
+        est.escrever("marca-x", pid, {"status": st, "canal": "instagram"}, "corpo")
+    L = [{"id": p, "peca_id": p, "canal": "instagram", "status": "aprovado", "publicado_em": None, "data_publicacao": ONTEM}
+         for p in ("velha", "nova", "sem-arquivo")]
+    ids = lambda c: [x["peca_id"] for x in c]  # noqa: E731
+    vig = lambda ls: vigia.checar_publicacao("marca-x", ls, HOJE, datetime.datetime(2026, 9, 23, 8), 540, [], None, False)[0]["vencidas"]  # noqa: E731
+    for nome, got, esp in [
+        ("a retirada sai da rodada; a sem arquivo fica como era", ids(publicar.sem_retiradas("marca-x", L)), ["nova", "sem-arquivo"]),
+        ("com teto 1, a vaga e da proxima", ids(publicar.limitar_ao_teto_diario(publicar.sem_retiradas("marca-x", L), 1, 0)[0]), ["nova"]),
+        ("CONTROLE NEGATIVO: sem o filtro, a retirada tomaria a vaga", ids(publicar.limitar_ao_teto_diario(L, 1, 0)[0]), ["velha"]),
+        ("vigia: so a retirada nao conta como atrasada", vig(L), 2),
+        ("vigia: so a retirada em atraso = zero atraso", vig(L[:1]), 0)]:
+        print(("OK  " if got == esp else "FALHA") + " - %s -> %s (esperado %s)" % (nome, got, esp))
+        if got != esp:
+            FALHAS.append(nome)
+    # o passo inteiro, com o banco e o Instagram falsos: a ligacao no rodar(), nao so a funcao
+    guardados = (publicar.pausado, publicar._ainda_nao_e_a_hora, publicar.garantir_collab_da_semana, publicar.marcas.carregar,
+                 publicar.supa.select, publicar._instagram_publicadas_hoje, publicar.publicar_via_instagram)
+    saiu = []
+    publicar.pausado = lambda: False
+    publicar._ainda_nao_e_a_hora = publicar.garantir_collab_da_semana = lambda *a, **k: False
+    publicar.marcas.carregar = lambda m: {"publicar": {"instagram": True, "max_por_dia": 1}}
+    publicar.supa.select = lambda *a, **k: list(L)
+    publicar._instagram_publicadas_hoje = lambda *a: 0
+    publicar.publicar_via_instagram = lambda m, r: saiu.append(r["peca_id"]) or "publicado"
+    try:
+        publicar.rodar("marca-x")
+    finally:
+        (publicar.pausado, publicar._ainda_nao_e_a_hora, publicar.garantir_collab_da_semana, publicar.marcas.carregar,
+         publicar.supa.select, publicar._instagram_publicadas_hoje, publicar.publicar_via_instagram) = guardados
+    print(("OK  " if saiu == ["nova"] else "FALHA") + " - rodar(): publica so a proxima -> %s" % saiu)
+    if saiu != ["nova"]:
+        FALHAS.append("rodar() com retirada")
+est.RAIZ = raiz
+
 print("\n===")
 if FALHAS:
     print("FALHOU (%d):" % len(FALHAS))

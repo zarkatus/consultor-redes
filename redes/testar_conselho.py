@@ -915,10 +915,38 @@ try:
     r = avalia(peca2(texto=quase + "\nSalve.\n#a #b #c"), Mock({}), referencias=refs)
     checar("no conselho: repeticao escala na hora, zero modelo", (r["decisao"], r["rodadas"], len(r["votos_por_rodada"])), ("escalado", 1, 1))
     import estoque as _est  # noqa: E402
-    _tx = [x.get("_corpo", "") for x in _est.listar("innconta") if x.get("canal") == "instagram"]
-    _mx = max([repeticao.semelhanca(_tx[i], _tx[j]) for i in range(len(_tx)) for j in range(i + 1, len(_tx))] or [0.0])
-    checar("estoque REAL de Instagram (%d pecas): nenhum par chega ao limiar 0,60 (calibragem, max %.2f)" % (len(_tx), _mx),
-           _mx < repeticao.LIMIAR, True)
+
+    def pares_repetidos(pecas):
+        """(pares >= limiar entre pecas NA FILA, pares >= limiar com ao menos uma fora da fila, maior semelhanca na fila)."""
+        fila, fora, maior = [], [], 0.0
+        for i in range(len(pecas)):
+            for j in range(i + 1, len(pecas)):
+                a, b = pecas[i], pecas[j]
+                s = repeticao.semelhanca(a.get("_corpo", ""), b.get("_corpo", ""))
+                na_fila = a.get("status") == b.get("status") == "aprovado"
+                maior = max(maior, s) if na_fila else maior
+                if s >= repeticao.LIMIAR:
+                    (fila if na_fila else fora).append((a, b))
+        return fila, fora, maior
+
+    # 24/12/2026: so a peca `aprovado` entra na fila do Conselho e pode sair ao ar; `rascunho` retido, `recusado` e
+    # `sem_fato` nao. Um par de RASCUNHOS da InnConta parou as 6 marcas de 15 a 24/12. A regra segue inteira para a fila;
+    # fora dela, cada par tem de ser barrado pela propria trava (a peca repetida nao passa) e fica anotado no log.
+    _pecas = [x for x in _est.listar("innconta") if x.get("canal") == "instagram"]
+    _fila, _fora, _mx = pares_repetidos(_pecas)
+    checar("estoque REAL na fila (%d pecas aprovadas): nenhum par chega ao limiar 0,60 (calibragem, max %.2f)" % (
+        len([x for x in _pecas if x.get("status") == "aprovado"]), _mx), [(a["_peca_id"], b["_peca_id"]) for a, b in _fila], [])
+    checar("par repetido FORA da fila (%d): a trava do Conselho barra a 2a peca de cada um" % len(_fora),
+           [b["_peca_id"] for a, b in _fora if not repeticao.checar(b["_corpo"], "innconta", [
+               {"marca": "innconta", "peca_id": a["_peca_id"], "texto": a["_corpo"], "data": None}])], [])
+    if _fora:
+        import quieto  # noqa: E402
+        quieto.anotar("estoque marca=innconta pares_repetidos_fora_da_fila=%d" % len(_fora))
+    _p = lambda i, t, st: {"_peca_id": i, "_corpo": t, "status": st}  # noqa: E731
+    checar("CONTROLE NEGATIVO: par repetido com as DUAS na fila reprova a bateria",
+           [len(x) for x in pares_repetidos([_p("a", base, "aprovado"), _p("b", quase, "aprovado")])[:2]], [1, 0])
+    checar("CONTROLE NEGATIVO: o mesmo par com uma em rascunho e so anotado",
+           [len(x) for x in pares_repetidos([_p("a", base, "aprovado"), _p("b", quase, "rascunho")])[:2]], [0, 1])
     checar("outra marca SEM data: so texto quase identico (>= 0,85) reprova",
            (len(repeticao.checar(quase, "innconta", refs_outra)), len(repeticao.checar(outra, "innconta", [dict(refs_outra[0], texto=base[:60] + " " + outra)]))),
            (1, 0))
@@ -1056,7 +1084,9 @@ try:
     agulhas = ["anthr" + "opic", "claude" + "-", "api.anthr" + "opic"]
     achados = []
     raiz_redes = os.path.dirname(os.path.abspath(__file__))
-    for pasta, _, arquivos in os.walk(raiz_redes):
+    for pasta, subpastas, arquivos in os.walk(raiz_redes):
+        if pasta == raiz_redes:  # conteudo, nao codigo: no Actions sao symlink (o walk nao entra); no Windows, juncao (entrava)
+            subpastas[:] = [d for d in subpastas if d not in ("kit", "estoque")]
         for a in arquivos:
             if a.endswith((".py", ".json", ".yml", ".txt")) and not a.startswith("testar_"):
                 try:

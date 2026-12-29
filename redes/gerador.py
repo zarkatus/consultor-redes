@@ -861,11 +861,28 @@ def _fila_de_artigos(marca, regras, site, artigos_reg, gravar, log):
     return fila, linha_de, artigos.reservadas(linhas)
 
 
+def repetida_no_estoque(marca, corpo, pecas=None):
+    """Motivos (vazio = inédita) se a legenda passa do limiar da anti-repetição do Conselho contra QUALQUER peça de Instagram
+    que a marca já tem, rascunho inclusive. A medida é a mesma do Conselho (conselho/repeticao.py): peça que ele recusaria
+    não nasce. Por quê (24/12/2026): em 14/12 a reposição gravou uma peça 65% igual a outra e a bateria parou as 6 marcas."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "conselho"))
+    import repeticao  # noqa: E402
+    out = []
+    for p in (estoque.listar(marca) if pecas is None else pecas):
+        if p.get("canal") != "instagram":
+            continue
+        s = repeticao.semelhanca(corpo, p.get("_corpo", ""))
+        if s >= repeticao.LIMIAR:
+            out.append("repetição: %.0f%% igual a %s, que a marca já tem" % (s * 100, p.get("_peca_id")))
+    return out
+
+
 def gerar_lote(marca, quantidade, motor, site=None, site_dir=None, hoje=None, gravar=True, log=print, leitor=None,
-               artigos_reg=None, so_artigos=False):
+               artigos_reg=None, so_artigos=False, barrar_repetida=True):
     """Gera até `quantidade` peças. Com `artigos_reg` (redes/artigos.py `Registro`), os ARTIGOS NOVOS do site vêm
     primeiro (fonte prioritária, uma peça por artigo) e só depois as seções antigas ainda não usadas; `so_artigos`
-    não recorre a seção nenhuma (pauta de artigo com o estoque saudável)."""
+    não recorre a seção nenhuma (pauta de artigo com o estoque saudável). `barrar_repetida=False` só em teste cujo motor
+    falso devolve sempre a mesma legenda."""
     regras = carregar_regras(marca)
     site = site or Site(regras["site"], site_dir, leitor)
     usadas = usadas_da_marca(marca, hoje, apos_dias_da(regras))
@@ -929,6 +946,10 @@ def gerar_lote(marca, quantidade, motor, site=None, site_dir=None, hoje=None, gr
             res, motivos = gerar_uma(regras, pagina, secao, formato, seq, motor, dados_do_parceiro(parceiro) if parceiro else None, categoria, hoje, pts_af=pts_af)
             restante = [(a, b) for a, b in restante if not (a is pagina and b is secao)]
             linha_art = linha_de.get(id(secao))
+            if res is not None and barrar_repetida:
+                rep = repetida_no_estoque(marca, res[1])
+                if rep:
+                    res, motivos = None, rep[:2]
             if res is None and motivos and motivos[0].startswith("ADIADA"):
                 adiadas.append((pagina["url"], secao["slug"]))
                 _registrar_adiadas(marca, adiadas)
