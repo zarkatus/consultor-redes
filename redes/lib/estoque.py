@@ -35,6 +35,15 @@ def ler(caminho_arquivo):
     return fm
 
 
+def retirada(marca, peca_id):
+    """True se o arquivo da peça está `status: retirado`: a linha do banco segue `aprovado`, mas ela não vai ao ar, não ocupa
+    a vaga do dia e não conta como atrasada. Peça de data comemorativa que passou (29/12/2026, aberto 1223-269)."""
+    try:
+        return ler(caminho(marca, peca_id)).get("status") == "retirado"
+    except FileNotFoundError:
+        return False
+
+
 def escrever(marca, peca_id, frontmatter, corpo):
     d = os.path.join(RAIZ, marca)
     os.makedirs(d, exist_ok=True)

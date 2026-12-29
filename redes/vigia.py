@@ -316,6 +316,9 @@ def checar_publicacao(marca, linhas, hoje, agora, horario_min, runs_publicar, pe
     abertas = [r for r in linhas if r.get("status") == "aprovado" and not r.get("publicado_em")]
     vencidas = sorted([r for r in abertas if _data(r.get("data_publicacao")) and _data(r["data_publicacao"]) < hoje],
                       key=lambda r: str(r["data_publicacao"]))
+    if vencidas:
+        import estoque  # noqa: E402 (yaml só quando precisa)
+        vencidas = [r for r in vencidas if not estoque.retirada(marca, r["peca_id"])]
     de_hoje = [r for r in linhas if _data(r.get("data_publicacao")) == hoje and r.get("status") in ("aprovado", "publicado")]
     hoje_pendentes = [r for r in de_hoje if not r.get("publicado_em")]
     num.update(vencidas=len(vencidas), agendadas_hoje=len(de_hoje), publicadas_hoje=len(de_hoje) - len(hoje_pendentes))
