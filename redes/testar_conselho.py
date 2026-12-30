@@ -470,6 +470,8 @@ class _Render:
     def renderizar(*a, **k):
         return []
 
+    pendentes = renderizar
+
 
 class _Conselho:
     pausado = staticmethod(lambda: False)

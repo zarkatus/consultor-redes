@@ -40,19 +40,22 @@ def _texto_para_guarda(roteiro):
     )
 
 
+def pendentes(marca="innconta", so_peca_id=None):
+    """Peças de VÍDEO `aprovado` no estoque sem `arquivo_mp4`, SEM renderizar nada. Atenção: no runner o `arquivo_mp4`
+    gravado some com o checkout, então esta lista traz também todo vídeo já decidido no banco; quem chama filtra."""
+    return [p for p in estoque.listar(marca)
+            if (p.get("tipo") == "video" or "video" in str(p.get("formato") or ""))
+            and p.get("status") == "aprovado" and not p.get("arquivo_mp4")
+            and (not so_peca_id or p["_peca_id"] == so_peca_id)]
+
+
 def renderizar(marca="innconta", nomes_clientes=None, so_peca_id=None, workdir_base=None):
     """Devolve lista de resultados, um por peça de vídeo processada nesta rodada:
     {"peca_id", "ok": bool, "motivo": str|None, "arquivo_mp4", "arquivo_stories",
      "legenda_srt", "capa", "tamanho_feed_bytes"} — 'ok'=False é a peça barrada pela
      guarda (ou já sem roteiro), nunca uma exceção que derruba o lote inteiro."""
     resultados = []
-    pecas = [p for p in estoque.listar(marca)
-             if (p.get("tipo") == "video" or "video" in str(p.get("formato") or ""))
-             and p.get("status") == "aprovado" and not p.get("arquivo_mp4")]
-    if so_peca_id:
-        pecas = [p for p in pecas if p["_peca_id"] == so_peca_id]
-
-    for p in pecas:
+    for p in pendentes(marca, so_peca_id):
         peca_id = p["_peca_id"]
         try:
             roteiro = _roteiro_da_peca(p)

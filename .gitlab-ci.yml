@@ -89,4 +89,5 @@ redes:
       export GUARDA_IDENTIDADE="$(printf '%s' "$GUARDA_IDENTIDADE_B64" | base64 -d)"
       # só aqui, como no passo "Rodar" do GitHub: com ele ligado a bateria do Conselho (modo completo) falha
       export CONSELHO_ECONOMICO=1
+      export CONSELHO_PRAZO_MIN=20  # o job daqui corta aos 30 min
       bash redes/rodar_tarefa.sh
