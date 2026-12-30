@@ -26,13 +26,19 @@ de escaladas só para central+qa-conselho@innconta.com.br (lista as linhas `esca
 inclusive as de prova). Peça já decidida no banco é pulada também em QA (nenhum modelo gasto). Roda segunda 07:30 BRT
 (.github/workflows/redes-consultor.yml, tarefa 'lote'; 'conselho' e 'video' por workflow_dispatch).
 
+PRAZO (29/12/2026, aberto 1206-22): a rodada para sozinha em CONSELHO_PRAZO_MIN (30 min), antes do teto de 40 do job. Cada
+peça é registrada assim que decidida; o que não coube fica como estava e a próxima rodada retoma dali (peça decidida é
+pulada, voto já dado vem do cache). Vídeo só é renderizado quando chega a vez da peça e só se ela ainda não foi decidida.
+Progresso no log público: uma linha por peça (`quieto.anotar`), só marca, tipo, decisão e tempo.
+
 Ambiente: SB_URL/SB_SERVICE_ROLE, REDES_APROVACAO_SECRET, RESEND_API_KEY, CF_WORKERS_AI_TOKEN,
 CLOUDFLARE_ACCOUNT_ID (GEMINI_API_KEY opcional), BASE_URL, CVO_EMAIL."""
 import datetime
 import os
 import sys
+import time
 
-sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+sys.stdout.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)  # rodada cortada não perde a cauda
 RAIZ = os.path.dirname(os.path.abspath(__file__))
 for p in (RAIZ, os.path.join(RAIZ, "lib"), os.path.join(RAIZ, "video"), os.path.join(RAIZ, "conselho")):
     sys.path.insert(0, p)
@@ -44,10 +50,16 @@ import estoque  # noqa: E402
 import guarda  # noqa: E402
 import insumos  # noqa: E402
 import marcas  # noqa: E402
+import modelos  # noqa: E402
+import quieto  # noqa: E402
 import renderizar_pendentes  # noqa: E402
 import supa  # noqa: E402
 
 REPO = os.path.dirname(RAIZ)
+PRAZO_MIN = float(os.environ.get("CONSELHO_PRAZO_MIN") or 30)
+FOLGA_PECA_S = 90    # não começa peça nova com menos que isto até o prazo
+GRAVAR_CONSUMO_A_CADA = 5  # peças: rodada cortada por fora não apaga a conta da cota do dia
+VIDEO_A_RENDERIZAR = object()  # marca a candidata de vídeo cujo render espera a vez dela
 
 
 def _caminho_local(rel):
@@ -216,10 +228,36 @@ def _ja_decidida(peca_id):
     return bool(r) and r[0]["status"] not in ("rascunho", "aguardando")
 
 
+def decididas_no_banco(passo=1000):
+    """peca_id de todas as linhas já decididas, em poucas leituras (antes: 1 leitura por peça do estoque, ~800 por rodada).
+    É só o filtro grosso: quem sobra ainda passa por `_ja_decidida` na hora. Falha = conjunto vazio (volta a 1 a 1)."""
+    ids = set()
+    try:
+        for desloc in range(0, 50 * passo, passo):
+            r = supa.select("ic_redes_publicacao", "status=not.in.(rascunho,aguardando)&select=peca_id&order=peca_id.asc"
+                                                   "&limit=%d&offset=%d" % (passo, desloc))
+            ids.update(x["peca_id"] for x in r)
+            if len(r) < passo:
+                break
+    except Exception as e:
+        print("lista de decididas indisponível (%s) — confere peça a peça." % str(e)[:120])
+    return ids
+
+
 def rodar(marca="innconta", so_peca_id=None, qa=False, somente_video=False, conversar=None, escaladas_se_novas=False,
-          marcas_lista=None):
+          marcas_lista=None, prazo_min=None):
+    """Uma rodada do Conselho com prazo próprio (`prazo_min`, padrão PRAZO_MIN); ver `_rodar`."""
+    modelos.definir_prazo((PRAZO_MIN if prazo_min is None else prazo_min) * 60)
+    try:
+        return _rodar(marca, so_peca_id, qa, somente_video, conversar, escaladas_se_novas, marcas_lista)
+    finally:
+        modelos.definir_prazo(None)
+
+
+def _rodar(marca, so_peca_id, qa, somente_video, conversar, escaladas_se_novas, marcas_lista):
     """Uma rodada do Conselho. `marcas_lista` (ex.: todas com publicar.instagram) revisa varias marcas na MESMA rodada e
     na MESMA cota gratuita, revezando as marcas (ordenar_justo); sem ela, so `marca` (comportamento anterior)."""
+    inicio = time.monotonic()
     lista = list(marcas_lista or [marca])
     if conselho.pausado():
         print("CHAVE DE PARADA LIGADA (ic_segredo.redes_pausa='1') — lote/conselho não rodam.")
@@ -229,18 +267,15 @@ def rodar(marca="innconta", so_peca_id=None, qa=False, somente_video=False, conv
     nomes_base = guarda.clientes_da_base(supa.URL, supa.KEY) if (supa.URL and supa.KEY) else []
     print("nomes da base carregados para a guarda:", len(nomes_base))
 
-    candidatas = []  # (marca, frontmatter, video_render|None)
+    candidatas = []  # (marca, frontmatter, VIDEO_A_RENDERIZAR|None)
     for m in lista:
         if not somente_video:
             for p in estoque.listar(m):
                 if p.get("status") == "aprovado" and "video" not in str(p.get("tipo") or ""):
                     if not so_peca_id or p["_peca_id"] == so_peca_id:
                         candidatas.append((m, p, None))
-        for rv in renderizar_pendentes.renderizar(m, nomes_clientes=nomes_base, so_peca_id=so_peca_id):
-            if not rv["ok"]:
-                print("vídeo NÃO entrou no conselho:", rv["peca_id"], "-", rv["motivo"])
-                continue
-            candidatas.append((m, estoque.ler(estoque.caminho(m, rv["peca_id"])), rv))
+        for p in renderizar_pendentes.pendentes(m, so_peca_id):
+            candidatas.append((m, p, VIDEO_A_RENDERIZAR))
 
     candidatas = ordenar_justo(candidatas)  # urgente/data fixa primeiro; marcas se revezam na cota
     if not qa:
@@ -254,18 +289,46 @@ def rodar(marca="innconta", so_peca_id=None, qa=False, somente_video=False, conv
     referencias = referencias_para_repeticao()
     plano_consumo = cota.Consumo.carregar(supa)
     cache_votos = cota.Cache(supa)
-    placar = {"aprovado": [], "escalado": [], "adiado": [], "ja_decidida": [], "sem_arte": []}
+    placar = {"aprovado": [], "escalado": [], "adiado": [], "ja_decidida": [], "sem_arte": [], "sem_video": [], "sem_tempo": []}
     por_marca = {}
-    for m, p, rv in candidatas:
+    decididas = set() if so_peca_id else decididas_no_banco()
+    placar["ja_decidida"] = [c[1]["_peca_id"] for c in candidatas if c[1]["_peca_id"] in decididas]
+    fila = [c for c in candidatas if c[1]["_peca_id"] not in decididas]
+    quieto.anotar("conselho estoque=%d ja_decididas=%d a_revisar=%d preparo_seg=%d" % (
+        len(candidatas), len(placar["ja_decidida"]), len(fila), time.monotonic() - inicio))
+
+    def anotar_peca(n, m, video, decisao, t0, voltas=0):
+        quieto.anotar("conselho n=%d de=%d marca=%s tipo=%s decisao=%s voltas=%d seg=%d total_min=%.1f" % (
+            n, len(fila), m, "video" if video else "imagem", decisao, voltas, time.monotonic() - t0,
+            (time.monotonic() - inicio) / 60))
+
+    for n, (m, p, rv) in enumerate(fila, 1):
         pid = p["_peca_id"]
+        if modelos.segundos_restantes() < FOLGA_PECA_S:  # parada limpa: o que falta fica como está para a próxima rodada
+            placar["sem_tempo"] = [c[1]["_peca_id"] for c in fila[n - 1:]]
+            print("prazo da rodada: %d peça(s) ficam para a próxima." % len(placar["sem_tempo"]))
+            break
+        t0, eh_video = time.monotonic(), rv is not None
+        if n % GRAVAR_CONSUMO_A_CADA == 0:
+            plano_consumo.flush(supa)
         if _ja_decidida(pid):  # vale também em QA: nunca gasta modelo com peça já decidida
             placar["ja_decidida"].append(pid)
             continue
+        if eh_video:  # só agora: antes a rodada renderizava TODOS os vídeos do estoque, decididos ou não, antes da 1ª peça
+            feitos = renderizar_pendentes.renderizar(m, nomes_clientes=nomes_base, so_peca_id=pid)
+            rv = feitos[0] if feitos else {"ok": False, "motivo": "render não devolveu a peça"}
+            if not rv["ok"]:
+                print("vídeo NÃO entrou no conselho:", pid, "-", rv["motivo"])
+                placar["sem_video"].append(pid)
+                anotar_peca(n, m, True, "sem_video", t0)
+                continue
+            p = estoque.ler(estoque.caminho(m, pid))
         # PNG fora do git (marcas novas): renderiza só esta peça antes da revisão visual. Sem arte, a peça NÃO vai ao
         # Conselho (seria escalada para sempre por falta de imagem, que é defeito de infraestrutura, não da peça):
         # fica para a próxima rodada e a central é avisada no fim.
         if rv is None and arte_sob_demanda.garantir(m, p):
             placar["sem_arte"].append(pid)
+            anotar_peca(n, m, False, "sem_arte", t0)
             continue
         pc = peca_para_conselho(p, rv, marca=m)
         # PLANO DE COTA: cada marca tem a sua fatia da franquia gratuita de cada provedor (redes/conselho/cota.py)
@@ -279,6 +342,7 @@ def rodar(marca="innconta", so_peca_id=None, qa=False, somente_video=False, conv
             print("    -", mot[:200])
         placar[r["decisao"]].append(pid)
         por_marca.setdefault(m, {"aprovado": 0, "escalado": 0, "adiado": 0})[r["decisao"]] += 1
+        anotar_peca(n, m, eh_video, r["decisao"], t0, r["rodadas"])
         if r["decisao"] == "adiado" or qa:
             continue
         if r["decisao"] == "aprovado":  # a proxima peca da rodada ja e comparada com esta (anti-repeticao)
@@ -312,6 +376,8 @@ def rodar(marca="innconta", so_peca_id=None, qa=False, somente_video=False, conv
     resultado = {k: len(v) for k, v in placar.items()}
     resultado.update(escaladas_email=esc.get("escaladas", 0), qa=qa, neuronios_dia=round(orc.gasto, 1), por_marca=por_marca)
     print("lote/conselho:", resultado)
+    quieto.anotar("conselho fim %s total_min=%.1f" % (
+        " ".join("%s=%d" % (k, len(v)) for k, v in placar.items()), (time.monotonic() - inicio) / 60))
     return resultado
 
 

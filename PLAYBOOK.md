@@ -64,3 +64,10 @@ Como este código funciona e onde ele morde. Toda entrada leva data e sessão de
 - Run "success" de publicar não prova post: ler `publicadas=N` no log. De 05 a 14/12 a innovasphere deu `candidatas=1 publicadas=0` em todas as rodadas.
 - Bateria no Windows: dados ligados por junção faziam o `os.walk` entrar em `estoque/` (no Actions é symlink e ele não entra); o teste de "zero Claude" agora pula `kit` e `estoque` nos dois.
 - 29/12/2026 (1223-269): **peça que não deve mais sair = `status: retirado` no arquivo do estoque** (data comemorativa que passou). `publicar.py` a pula antes do teto diário e o vigia não a conta como atrasada; a linha do banco pode seguir `aprovado`. Apagar o arquivo não serve: a peça falharia toda rodada e, por ser a mais antiga, tomaria a vaga do dia da marca.
+
+## Conselho cortado aos 40 min · 29/12/2026 (aberto 1206-22, sessão 701c0785)
+- **O tempo ia no render de vídeo, não na IA.** `lote_aprovacao` mandava renderizar TODO vídeo `aprovado` do estoque antes da 1ª peça, inclusive os já decididos: o `arquivo_mp4` é gravado no checkout do runner e some com ele. Eram 25 vídeos em 05/10 e 105 em 29/12, uns 19 s cada no runner: a rodada passou de 12 para 40+ min na mesma proporção. Hoje o vídeo só é renderizado na vez da peça, depois de `_ja_decidida`. Regra: nada caro antes de perguntar ao banco se a peça ainda precisa.
+- **Rodada cortada não chegava ao calendário** (`calendario.py --diario` roda depois do lote no mesmo passo): peça aprovada ficava sem data. Hoje a rodada para sozinha em `CONSELHO_PRAZO_MIN` (30), registra cada peça ao decidir e a próxima retoma dali. O que não coube aparece em `sem_tempo` no log.
+- Prazo esgotado = `modelos.PrazoEsgotado`, filha de `CotaEsgotada`: a peça é adiada, nunca reprovada nem escalada.
+- O `timeout` do urllib vale por leitura do soquete, não pela chamada: `_post` agora lê em blocos com teto no total.
+- **Log mudo:** o `quieto.py` só imprimia no fim, e o corte do Actions o matava antes. Agora as linhas de `quieto.anotar` saem ao vivo, e `QUIETO_TETO_MIN` (35, só nas tarefas do Conselho) encerra com exit 124 e manda a cauda à central.

@@ -147,6 +147,11 @@ class CotaEsgotada(ErroModelo):
     "reprovou") — o conselho ADIA a peça, não escala."""
 
 
+class PrazoEsgotado(CotaEsgotada):
+    """O prazo da RODADA acabou (`definir_prazo`), não a cota. Herda de CotaEsgotada de propósito: quem já trata cota
+    (revisores, redator, conselho) ADIA a peça, sem voto, sem escalar e sem registrar; ela volta na próxima rodada."""
+
+
 class _Indisponivel(Exception):
     """Provedor sem credencial configurada, ou modelo recusado por regra de segurança (ex.: OpenRouter
     sem sufixo ':free'). Nunca conta como "tentativa gastando cota" — passa pro próximo em silêncio."""
@@ -169,10 +174,49 @@ def modelo_de(papel):
     return MODELOS.get(papel) or "gemini:" + MODELO_GEMINI
 
 
+# PRAZO DA RODADA (29/12/2026, aberto 1206-22): o job do Actions é cortado aos 40 min; quem chama (lote_aprovacao) define
+# um prazo menor e nenhuma chamada começa depois dele nem o ultrapassa. Sem prazo definido (gerador, vigia, prova) nada muda.
+_PRAZO = None
+
+
+def definir_prazo(segundos=None):
+    """Prazo, em segundos a partir de agora, para TODAS as chamadas de modelo deste processo. None tira o prazo."""
+    global _PRAZO
+    _PRAZO = None if segundos is None else time.monotonic() + float(segundos)
+
+
+def segundos_restantes():
+    """Segundos até o prazo da rodada (infinito quando não há prazo)."""
+    return float("inf") if _PRAZO is None else _PRAZO - time.monotonic()
+
+
+def _conferir_prazo():
+    if segundos_restantes() <= 0:
+        raise PrazoEsgotado("prazo da rodada esgotado")
+
+
 def _post(url, corpo, cab, timeout=150):
+    """POST com teto no TOTAL da chamada. O `timeout` do urllib vale só por leitura do soquete: provedor que pinga espaço em
+    branco enquanto processa (OpenRouter) nunca o disparava. Aqui a leitura é em blocos e para no teto ou no prazo."""
+    _conferir_prazo()
+    limite = min(float(timeout), segundos_restantes())
+    fim = time.monotonic() + limite
     req = urllib.request.Request(url, method="POST", data=json.dumps(corpo).encode("utf-8"), headers=cab)
-    r = urllib.request.urlopen(req, timeout=timeout)
-    return json.loads(r.read())
+    try:
+        r = urllib.request.urlopen(req, timeout=max(1.0, limite))
+        if not hasattr(r, "read1"):
+            return json.loads(r.read())
+        partes = []
+        while True:
+            bloco = r.read1(65536)
+            if not bloco:
+                return json.loads(b"".join(partes))
+            partes.append(bloco)
+            if time.monotonic() >= fim:
+                raise TimeoutError("resposta não terminou em %.0f s" % limite)
+    except Exception:
+        _conferir_prazo()  # o corte foi do prazo da rodada, não defeito do provedor: adia em vez de reprovar
+        raise
 
 
 def neuronios_da_conta_hoje(data_utc):
@@ -222,7 +266,7 @@ def _chamar_cf(modelo, mensagens, max_saida):
                 raise _Cota("franquia gratuita diária do Workers AI esgotada (HTTP 429/4006)")
             if e.code in (400, 401, 403):
                 break  # credencial/entrada ruim não melhora com retentativa (AOP-01c)
-        except _Erro:
+        except (_Erro, PrazoEsgotado):
             raise
         except Exception as e:  # rede, timeout, JSON quebrado
             ultimo = "%s: %s" % (type(e).__name__, e)
@@ -319,6 +363,8 @@ def _chamar_reserva(provedor, url, chave, modelo, mensagens, max_saida):
                     continue
                 raise _Cota("%s: sobrecarregado (HTTP %d, 2 tentativas)" % (rotulo, e.code))
             raise _Erro("%s HTTP %d: %s" % (rotulo, e.code, corpo_erro[:200]))
+        except PrazoEsgotado:
+            raise
         except Exception as e:  # rede, timeout, corpo não-JSON
             raise _Erro("%s: %s: %s" % (rotulo, type(e).__name__, e))
         return _texto_ou_erro(j, rotulo), 0.0  # sem "neurônio" — não conta no teto de Workers AI
@@ -403,6 +449,7 @@ def conversar(papel, mensagens, max_saida=None, cf_disponivel=True, excluir_prov
     tentados = []
     ultimo = None
     for provedor, modelo in cadeia:
+        _conferir_prazo()
         try:
             texto, neur = _CHAMADORES[provedor](modelo, mensagens, max_saida)
             return texto, neur, "%s:%s" % (provedor, modelo)

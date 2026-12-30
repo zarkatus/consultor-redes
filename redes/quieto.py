@@ -13,21 +13,29 @@ Sem SB_URL/SB_SERVICE_ROLE o e-mail é pulado com aviso (o exit code continua va
 Resumo público (13/10/2026): o comando pode deixar linhas de ESTADO no log aberto com `quieto.anotar("chave=valor ...")`
 (ex.: `publicar marca=innconta estado=cedo`). Só passa linha no alfabeto de _RESUMO_OK (minúsculas, dígitos, `_ : = - , .`
 e espaço), até _RESUMO_MAX linhas: texto de peça, nome próprio e motivo do Conselho não cabem nesse alfabeto. Nasceu de
-~40 min de depuração de um "exit 0 sem publicar" que era só o guard de horário."""
+~40 min de depuração de um "exit 0 sem publicar" que era só o guard de horário.
+
+AO VIVO (29/12/2026, aberto 1206-22): as linhas de estado saem no log na hora em que o comando as anota, não no fim. Job
+cortado pelo teto do Actions mata este processo antes do fim: eram 40 min sem uma linha. QUIETO_TETO_MIN (opcional) encerra
+o comando antes desse teto com exit 124, então a cauda chega à central e o passo falha com motivo, em vez de sumir."""
 import html
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.request
 
 CENTRAL = "central@innconta.com.br"
 CAUDA = 150
 _RESUMO_ENV = "QUIETO_RESUMO"
 _RESUMO_OK = re.compile(r"[a-z0-9_:=,. -]{1,160}")
-_RESUMO_MAX = 30
+_RESUMO_MAX = 400  # uma linha por peça do Conselho cabe
+_PAUSA_S = 1.0
+EXIT_TETO = 124
 
 
 def anotar(linha):
@@ -43,16 +51,70 @@ def anotar(linha):
         pass
 
 
-def _resumo_publico(arq):
-    try:
-        with open(arq, encoding="utf-8", errors="replace") as f:
-            linhas = f.read().splitlines()
-    except Exception:
-        return []
-    boas = [l for l in linhas if _RESUMO_OK.fullmatch(l)]
-    if len(boas) < len(linhas):
-        boas.append("resumo: %d linha(s) fora do alfabeto publico, omitida(s)" % (len(linhas) - len(boas)))
-    return boas[:_RESUMO_MAX]
+class _Resumo:
+    """Leva ao log público, à medida que aparecem, as linhas de estado que cabem no alfabeto (e só elas)."""
+
+    def __init__(self, arq):
+        self.arq, self.pos, self.saiu, self.fora, self.excesso = arq, 0, 0, 0, 0
+
+    def passar(self, fim=False):
+        try:
+            with open(self.arq, "rb") as f:
+                f.seek(self.pos)
+                novo = f.read()
+        except OSError:
+            novo = b""
+        corte = len(novo) if fim else novo.rfind(b"\n") + 1  # linha pela metade espera a próxima leitura
+        self.pos += corte
+        for l in novo[:corte].decode("utf-8", "replace").splitlines():
+            if not _RESUMO_OK.fullmatch(l):
+                self.fora += 1
+            elif self.saiu >= _RESUMO_MAX:
+                self.excesso += 1
+            else:
+                self.saiu += 1
+                print("  " + l, flush=True)
+        if fim and self.fora:
+            print("  resumo: %d linha(s) fora do alfabeto publico, omitida(s)" % self.fora, flush=True)
+        if fim and self.excesso:
+            print("  resumo: %d linha(s) alem do maximo, omitida(s)" % self.excesso, flush=True)
+
+
+def _encerrar(proc):
+    """Encerra o comando E os filhos dele (bash -> python -> ffmpeg/chromium)."""
+    if os.name != "posix":
+        proc.kill()
+        proc.wait()
+        return
+    for sinal in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sinal)
+        except ProcessLookupError:
+            break
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            continue
+    proc.wait()
+
+
+def _executar(cmd, saida, resumo, teto_s):
+    """Roda o comando com a saída no arquivo e o resumo ao vivo. Devolve o exit code (EXIT_TETO se passou do teto)."""
+    grupo = {"start_new_session": True} if (teto_s and os.name == "posix") else {}
+    proc = subprocess.Popen(cmd, stdout=saida, stderr=subprocess.STDOUT, env=dict(os.environ, **{_RESUMO_ENV: resumo}), **grupo)
+    publico, inicio = _Resumo(resumo), time.monotonic()
+    while True:
+        try:
+            codigo = proc.wait(timeout=_PAUSA_S)
+            break
+        except subprocess.TimeoutExpired:
+            publico.passar()
+            if teto_s and time.monotonic() - inicio >= teto_s:
+                _encerrar(proc)
+                codigo = EXIT_TETO
+                break
+    publico.passar(fim=True)
+    return codigo
 
 
 def _email(rotulo, codigo, cauda):
@@ -90,13 +152,14 @@ def main(argv):
     resumo = arq[:-4] + ".resumo"
     if os.path.exists(resumo):
         os.remove(resumo)
+    teto_s = float(os.environ.get("QUIETO_TETO_MIN") or 0) * 60
     with open(arq, "w", encoding="utf-8", errors="replace") as f:
-        codigo = subprocess.call(cmd, stdout=f, stderr=subprocess.STDOUT, env=dict(os.environ, **{_RESUMO_ENV: resumo}))
+        codigo = _executar(cmd, f, resumo, teto_s)
     with open(arq, encoding="utf-8", errors="replace") as f:
         linhas = f.read().splitlines()
-    print("%s: exit %d, %d linhas (saida fora do log publico)" % (rotulo, codigo, len(linhas)))
-    for l in _resumo_publico(resumo):
-        print("  " + l)
+    if teto_s and codigo == EXIT_TETO:
+        print("%s: encerrado no teto de %.0f min (QUIETO_TETO_MIN)" % (rotulo, teto_s / 60))
+    print("%s: exit %d, %d linhas (saida fora do log publico)" % (rotulo, codigo, len(linhas)), flush=True)
     if codigo or os.environ.get("QUIETO_LOG_CENTRAL", "").lower() == "true":
         _email(rotulo, codigo, "\n".join(linhas[-CAUDA:]))
     return codigo

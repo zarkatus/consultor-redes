@@ -172,6 +172,7 @@ jobs:
     # teto do job: sem isto vale o padrão de 360 min, e um Conselho preso em fila de cota queimava a franquia do mês
     # (30/09/2026: rodada atrasada passou de 35 min, cancelada; maior run bom dos 40 anteriores = 23 min). Estouro =
     # timed_out, que o vigia anuncia à central (o passo de falha não roda nesse caso).
+    # 29/12/2026: o Conselho para sozinho antes disto (CONSELHO_PRAZO_MIN) e o quieto.py encerra e avisa (QUIETO_TETO_MIN).
     timeout-minutes: 40
     env:
       GUARDA_IDENTIDADE: ${{ secrets.GUARDA_IDENTIDADE }}
@@ -247,6 +248,9 @@ jobs:
         run: python redes/quieto.py testar_relatorio_mensal -- python redes/testar_relatorio_mensal.py
       - name: Bateria do Conselho Editorial (mock, sem rede — unanimidade, redator, 3 voltas, malformado, parada, orçamento)
         run: python redes/quieto.py testar_conselho -- python redes/testar_conselho.py
+      - name: Bateria do prazo da rodada (sem rede externa — parada limpa, retomada, vídeo decidido não renderiza, log ao vivo; só nas tarefas do Conselho, para não travar o publicar)
+        if: contains(fromJSON('["conselho_diario","conselho","lote","video"]'), steps.tarefa.outputs.t)
+        run: python redes/quieto.py testar_prazo_conselho -- python redes/testar_prazo_conselho.py
       - name: Bateria dos insumos do revisor FATO (sem rede — recorte no artigo citado, charset windows-1252)
         run: python redes/quieto.py testar_insumos -- python redes/testar_insumos.py
       - name: Bateria da arte sob demanda (mock — PNG ausente renderiza ou não publica; trava de arte por marca)
@@ -270,6 +274,8 @@ jobs:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           CONSELHO_OPCOES: ${{ github.event.inputs.avaliar_opcoes }}
           CONSELHO_ECONOMICO: '1'  # 1 chamada p/ os 4 revisores de texto + 1 voto visual (01/10/2026: a cota gratuita não sustentava o modo completo)
+          CONSELHO_PRAZO_MIN: '30'  # a rodada para sozinha e grava o que decidiu; o calendário ainda roda dentro dos 40 do job
+          QUIETO_TETO_MIN: ${{ contains(fromJSON('["conselho_diario","conselho","lote","video"]'), steps.tarefa.outputs.t) && '35' || '' }}
           BASE_URL: 'https://innconta.com.br'
           CVO_EMAIL: ${{ secrets.CVO_EMAIL }}
           CVO_WA: ${{ secrets.CVO_WA }}
